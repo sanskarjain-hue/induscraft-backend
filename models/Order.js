@@ -30,6 +30,13 @@ const itemSchema = new mongoose.Schema({
   // here makes Mongoose actually persist and return it.
   id: String,
   productId: String,
+  // Handle of the Induscraft website product this item was loaded from (e.g.
+  // "jaipur-sofa"). Used to recognise the same product in past orders so the vendor
+  // and last cost can be suggested. Older orders don't have it; the frontend falls
+  // back to matching on item name.
+  shopifyHandle: String,
+  // Ready stock: the item already exists, so it skips vendor/production and starts at QC.
+  inStock: { type: Boolean, default: false },
   name: String,
   qty: Number,
   price: Number,
