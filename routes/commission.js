@@ -6,6 +6,7 @@ const Deal = require("../models/Deal");
 const User = require("../models/User");
 const Setting = require("../models/Setting");
 const Payout = require("../models/Payout");
+const Flag = require("../models/CommissionFlag");
 const C = require("../utils/commission");
 
 const CONFIG_KEY = "commissionConfig";
@@ -91,8 +92,13 @@ router.get("/", async (req, res) => {
     const before = C.computeMonth(orders, prev, cfg, names);
     const prevOf = key => { const p = before.people.find(x => x.key === key); return { sales: p ? p.sales : 0, commission: p ? p.commission : 0 }; };
 
+    // Orders an admin has put on hold. Salespeople only learn THAT an order is under review, never why.
+    const ids = cur.people.flatMap(p => p.orders.map(o => o.id));
+    const flagged = new Set((ids.length ? await Flag.find({ active: true, orderId: { $in: ids } }) : []).map(f => f.orderId));
+    const mark = p => ({ ...p, orders: p.orders.map(o => ({ ...o, underReview: flagged.has(o.id) })) });
+
     const myKey = C.normName(req.user.name);
-    const mine = cur.people.find(p => p.key === myKey) || { key: myKey, name: req.user.name, ...C.summarise([], cfg) };
+    const mine = mark(cur.people.find(p => p.key === myKey) || { key: myKey, name: req.user.name, ...C.summarise([], cfg) });
     const cal = calendarFor(month, now);
 
     const body = {
@@ -105,7 +111,7 @@ router.get("/", async (req, res) => {
     };
 
     if (req.user.role === "admin") {
-      body.people = cur.people.map(p => ({ ...p, prev: prevOf(p.key) }));
+      body.people = cur.people.map(p => ({ ...mark(p), flagged: p.orders.filter(o => flagged.has(o.id)).length, prev: prevOf(p.key) }));
       body.unmatched = cur.unmatched;
     }
     res.json(body);
