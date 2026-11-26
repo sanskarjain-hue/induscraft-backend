@@ -20,6 +20,9 @@ const dealSchema = new mongoose.Schema({
     default: "New Inquiry",
   },
   lastContacted: String,
+  // YYYY-MM-DD. When the salesperson planned to follow up next. Optional: deals saved before this
+  // field existed have none, and the app falls back to lastContacted + 3 days for them.
+  nextFollowUp: String,
   lostReason: String,
   linkedOrderId: String,
   // Where the lead came from, e.g. "Walk-in", "Shopify", "WhatsApp", "Instagram". Optional:
