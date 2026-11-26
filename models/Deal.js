@@ -22,6 +22,11 @@ const dealSchema = new mongoose.Schema({
   lastContacted: String,
   lostReason: String,
   linkedOrderId: String,
+  // Where the lead came from, e.g. "Walk-in", "Shopify", "WhatsApp", "Instagram". Optional:
+  // deals created before this field existed simply have none.
+  source: String,
+  // Set when the deal was created from a logged showroom visit (see models/Visit.js).
+  visitId: String,
   logs: [logSchema],
   createdAt: { type: Date, default: Date.now },
   updatedAt: { type: Date, default: Date.now },
