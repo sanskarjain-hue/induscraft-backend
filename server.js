@@ -26,6 +26,7 @@ app.use("/api/upload", require("./routes/upload"));
 app.use("/api/deals", require("./routes/deals"));
 app.use("/api/visits", require("./routes/visits"));
 app.use("/api/commission", require("./routes/commission"));
+app.use("/api/payouts", require("./routes/payouts"));
 app.use("/api/customers", require("./routes/customers"));
 app.use("/api/settings", require("./routes/settings"));
 

@@ -5,6 +5,7 @@ const Order = require("../models/Order");
 const Deal = require("../models/Deal");
 const User = require("../models/User");
 const Setting = require("../models/Setting");
+const Payout = require("../models/Payout");
 const C = require("../utils/commission");
 
 const CONFIG_KEY = "commissionConfig";
@@ -58,6 +59,12 @@ async function pipelineFor(name, sales, cfg, now) {
   };
 }
 
+// What has already been paid to this person for the month (shown on their meter).
+async function payoutsFor(month, key) {
+  const rows = await Payout.find({ month, key, voided: { $ne: true } });
+  return rows.sort((a, b) => a.batch - b.batch).map(p => ({ amount: p.amount, paidAt: p.paidAt, reference: p.reference || "" }));
+}
+
 // ── GET /api/commission?month=YYYY-MM ──
 router.get("/", async (req, res) => {
   try {
@@ -92,7 +99,7 @@ router.get("/", async (req, res) => {
       month,
       calendar: cal,
       config: publicConfig(cfg),
-      me: mine,
+      me: { ...mine, payouts: await payoutsFor(month, myKey) },
       prev: { month: prev, ...prevOf(myKey) },
       pipeline: cal.isCurrent ? await pipelineFor(req.user.name, mine.sales, cfg, now) : null,
     };
