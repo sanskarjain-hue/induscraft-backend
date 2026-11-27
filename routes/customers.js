@@ -2,6 +2,7 @@ const express = require("express");
 const router = express.Router();
 const auth = require("../middleware/auth");
 const Customer = require("../models/Customer");
+const { getStores, canTouchChannel } = require("../utils/access");
 
 // GET /api/customers?phone=XXXXXXXXXX — lookup by phone
 router.get("/", auth, async (req, res) => {
@@ -13,6 +14,9 @@ router.get("/", auth, async (req, res) => {
     const customer = await Customer.findOne({
       phone: { $regex: normalized + "$" }
     });
+    // A sales user only gets customers from their own stores (the customer's channel is the channel
+    // of their latest order).
+    if (customer && !canTouchChannel(await getStores(req), customer.channel)) return res.json(null);
     res.json(customer || null);
   } catch (err) {
     res.status(500).json({ error: err.message });

@@ -4,6 +4,15 @@ const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
 const auth = require("../middleware/auth");
 const User = require("../models/User");
+const { STORE_CHANNELS } = require("../utils/access");
+
+// Validates a "stores" value from the admin screen: an array of known channels, no duplicates.
+function cleanStores(v) {
+  if (!Array.isArray(v)) return { error: "Stores must be a list." };
+  const out = [...new Set(v)];
+  if (out.some(c => !STORE_CHANNELS.includes(c))) return { error: "Unknown store." };
+  return { value: out };
+}
 
 // POST /api/auth/login
 router.post("/login", async (req, res) => {
@@ -14,7 +23,7 @@ router.post("/login", async (req, res) => {
     const match = await bcrypt.compare(password, user.password);
     if (!match) return res.status(401).json({ error: "Invalid credentials" });
     const token = jwt.sign({ id: user._id, role: user.role, name: user.name }, process.env.JWT_SECRET, { expiresIn: "30d" });
-    res.json({ token, user: { id: user._id, username: user.username, name: user.name, initials: user.initials, role: user.role } });
+    res.json({ token, user: { id: user._id, username: user.username, name: user.name, initials: user.initials, role: user.role, stores: user.stores || [] } });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -37,15 +46,21 @@ router.get("/users", auth, async (req, res) => {
 router.post("/users", auth, async (req, res) => {
   try {
     if (req.user.role !== "admin") return res.status(403).json({ error: "Admin only" });
-    const { username, password, name, role } = req.body;
+    const { username, password, name, role, stores } = req.body;
     if (!username || !password || !name || !role) return res.status(400).json({ error: "All fields required" });
+    let cleanedStores = [];
+    if (stores !== undefined) {
+      const c = cleanStores(stores);
+      if (c.error) return res.status(400).json({ error: c.error });
+      cleanedStores = c.value;
+    }
     if (password.length < 6) return res.status(400).json({ error: "Password must be at least 6 characters" });
     const exists = await User.findOne({ username: username.toLowerCase() });
     if (exists) return res.status(409).json({ error: "Username already taken" });
     const initials = name.split(" ").map(w => w[0]).join("").slice(0, 2).toUpperCase();
     const hashed = await bcrypt.hash(password, 10);
-    const user = await User.create({ username: username.toLowerCase(), password: hashed, name, initials, role });
-    res.status(201).json({ id: user._id, username: user.username, name: user.name, initials: user.initials, role: user.role });
+    const user = await User.create({ username: username.toLowerCase(), password: hashed, name, initials, role, stores: cleanedStores });
+    res.status(201).json({ id: user._id, username: user.username, name: user.name, initials: user.initials, role: user.role, stores: user.stores });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -55,8 +70,13 @@ router.post("/users", auth, async (req, res) => {
 router.put("/users/:id", auth, async (req, res) => {
   try {
     if (req.user.role !== "admin") return res.status(403).json({ error: "Admin only" });
-    const { name, username, role, password } = req.body;
+    const { name, username, role, password, stores } = req.body;
     const update = {};
+    if (stores !== undefined) {
+      const c = cleanStores(stores);
+      if (c.error) return res.status(400).json({ error: c.error });
+      update.stores = c.value;
+    }
     if (name) { update.name = name; update.initials = name.split(" ").map(w => w[0]).join("").slice(0, 2).toUpperCase(); }
     if (username) update.username = username.toLowerCase();
     if (role) update.role = role;

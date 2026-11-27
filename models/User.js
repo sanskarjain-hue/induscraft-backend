@@ -10,6 +10,9 @@ const userSchema = new mongoose.Schema({
     enum: ["admin", "sales", "qc", "accountant"],
     required: true,
   },
+  // Sales only: the store channels this person works in (e.g. ["Bangalore"]). They can see and
+  // edit only orders from these channels. Ignored for every other role. Empty = sees nothing.
+  stores: { type: [String], default: [] },
   createdAt: { type: Date, default: Date.now },
 });
 

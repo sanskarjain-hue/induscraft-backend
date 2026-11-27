@@ -4,6 +4,28 @@ const auth = require("../middleware/auth");
 const Order = require("../models/Order");
 const cloudinary = require("cloudinary").v2;
 const { STRIP_PROJECTION, stripEnabled, restorePhotoData, clientView } = require("../utils/photoData");
+const { getStores, channelFilter, canTouchChannel, viewFor, restoreHidden } = require("../utils/access");
+
+// Every route here needs a logged-in user. Applied once, up front, so the :id check below can rely
+// on req.user (router.param callbacks run before a route's own middleware).
+router.use(auth);
+
+// STORE GUARD: any route with an :id (fetch, update, payment, stage, flag, ...) is refused for a
+// sales user when the order belongs to a channel that is not one of their stores. Admin, QC and
+// accountant are not restricted. An id that does not exist falls through to the route's own 404.
+router.param("id", async (req, res, next, id) => {
+  try {
+    const stores = await getStores(req);
+    if (stores === null) return next();
+    const o = await Order.findOne({ id }, { channel: 1 }).lean();
+    if (o && !canTouchChannel(stores, o.channel)) {
+      return res.status(403).json({ error: "This order belongs to another store." });
+    }
+    next();
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
 
 cloudinary.config({
   cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
@@ -40,6 +62,8 @@ router.get("/next-id", auth, async (req, res) => {
     const prefixes = { Bangalore: "BL", Pune: "PU", Jodhpur: "JD", Website: "WB", Wholesale: "WS" };
     const prefix = prefixes[req.query.channel];
     if (!prefix) return res.status(400).json({ error: "Invalid channel" });
+    if (!canTouchChannel(await getStores(req), req.query.channel))
+      return res.status(403).json({ error: "Not your store." });
     const orders = await Order.find({ id: new RegExp(`^${prefix}-`) }, { id: 1 });
     const nums = orders.map(o => parseInt(o.id.replace(`${prefix}-`, "")) || 0).filter(n => !isNaN(n));
     const next = nums.length > 0 ? Math.max(...nums) + 1 : 1;
@@ -53,8 +77,13 @@ router.get("/next-id", auth, async (req, res) => {
 router.get("/", auth, async (req, res) => {
   try {
     const { channel, stage, includeArchived } = req.query;
-    let filter = {};
-    if (channel) filter.channel = channel;
+    // A sales user only ever gets their own stores' orders; a ?channel= outside them gets nothing.
+    const stores = await getStores(req);
+    let filter = channelFilter(stores);
+    if (channel) {
+      if (!canTouchChannel(stores, channel)) return res.json([]);
+      filter.channel = channel;
+    }
     if (!includeArchived) filter.status = { $ne: "archived" };
     // Legacy orders carry photos as base64 text inside the document (photo.data), which made this
     // list ~150 MB. The list leaves that out (see utils/photoData.js); a single order fetched by id
@@ -64,7 +93,7 @@ router.get("/", auth, async (req, res) => {
     if (stripEnabled()) query = query.select(STRIP_PROJECTION);
     const orders = await query.sort({ createdAt: -1 });
     console.log(`[orders] list: ${orders.length} orders in ${Date.now() - started} ms (photo data ${stripEnabled() ? "left out" : "included"})`);
-    res.json(orders);
+    res.json(orders.map(o => viewFor(req, o)));
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -75,7 +104,7 @@ router.get("/:id", auth, async (req, res) => {
   try {
     const order = await Order.findOne({ id: req.params.id });
     if (!order) return res.status(404).json({ error: "Order not found" });
-    res.json(order);
+    res.json(viewFor(req, order));
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -86,7 +115,11 @@ router.post("/", auth, async (req, res) => {
   try {
     if (!["admin", "sales"].includes(req.user.role))
       return res.status(403).json({ error: "Not authorized" });
-    const order = new Order({ ...req.body, createdBy: req.user.id });
+    if (!canTouchChannel(await getStores(req), req.body.channel))
+      return res.status(403).json({ error: "You can only create orders for your own store." });
+    const body = { ...req.body };
+    restoreHidden(body, { items: [] }, req.user.role); // a role without a field can't set it
+    const order = new Order({ ...body, createdBy: req.user.id });
     await order.save();
 
     if (order.customer?.phone) {
@@ -101,7 +134,7 @@ router.post("/", auth, async (req, res) => {
       }
     }
 
-    res.status(201).json(order);
+    res.status(201).json(viewFor(req, order));
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -141,6 +174,15 @@ router.put("/:id", auth, async (req, res) => {
       try {
         order = await Order.findOne({ id: req.params.id });
         if (!order) return res.status(404).json({ error: "Order not found" });
+
+        // STORE + FIELD GUARD: a sales user can't move an order to a channel outside their stores,
+        // and a role that never received a hidden field (vendor cost, amounts) can't erase or
+        // overwrite it by saving the copy it holds.
+        if (updateData.channel !== undefined && updateData.channel !== order.channel &&
+            !canTouchChannel(await getStores(req), updateData.channel)) {
+          return res.status(403).json({ error: "You can't move an order to another store." });
+        }
+        restoreHidden(updateData, order, req.user.role);
 
         // SAVE GUARD: the client may hold a copy of this order without its embedded photo data
         // (the list leaves it out). Put the stored data back for any photo that arrives without it,
@@ -192,7 +234,7 @@ router.put("/:id", auth, async (req, res) => {
       }
     }
 
-    res.json(clientView(order));
+    res.json(viewFor(req, clientView(order)));
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -255,7 +297,7 @@ router.patch("/:id/item/:itemId/stage", auth, async (req, res) => {
     order.markModified("items");
 
     await order.save();
-    res.json(order);
+    res.json(viewFor(req, order));
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -282,7 +324,7 @@ router.patch("/:id/item/:itemId/vendor", auth, async (req, res) => {
     order.markModified("items");
 
     await order.save();
-    res.json(order);
+    res.json(viewFor(req, order));
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -301,7 +343,7 @@ router.patch("/:id/item/:itemId/flag", auth, async (req, res) => {
     order.updatedAt = new Date();
     order.markModified("items");
     await order.save();
-    res.json(order);
+    res.json(viewFor(req, order));
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -321,7 +363,7 @@ router.patch("/:id/payment", auth, async (req, res) => {
     order.updatedAt = new Date();
     order.markModified("payments");
     await order.save();
-    res.json(order);
+    res.json(viewFor(req, order));
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -339,7 +381,7 @@ router.patch("/:id/dispatch", auth, async (req, res) => {
       { new: true }
     );
     if (!order) return res.status(404).json({ error: "Order not found" });
-    res.json(order);
+    res.json(viewFor(req, order));
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -362,7 +404,7 @@ router.patch("/:id/item/:itemId/delay", auth, async (req, res) => {
     order.updatedAt = new Date();
     order.markModified("items");
     await order.save();
-    res.json(order);
+    res.json(viewFor(req, order));
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
