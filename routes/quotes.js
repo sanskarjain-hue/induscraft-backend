@@ -6,6 +6,7 @@ const Deal = require("../models/Deal");
 const Order = require("../models/Order");
 const Setting = require("../models/Setting");
 const { quoteTotals, round2 } = require("../utils/quoteMath");
+const { companyFor } = require("./settings");
 
 // Quotations live inside the sales pipeline: every quote belongs to one lead (Deal).
 // Who can see / change a quote = who can see / change its lead:
@@ -175,12 +176,12 @@ router.post("/", auth, async (req, res) => {
     requireRole(req);
     const body = req.body || {};
     const deal = await dealFor(req, body.dealId);
-    const company = await Setting.findOne({ key: "company" }).lean();
-    const c = (company && company.value) || {};
+    const channel = CHANNELS.includes(body.channel) ? body.channel : CHANNELS.includes(deal.channel) ? deal.channel : "Jodhpur";
+    const c = await companyFor(channel); // this store's default terms and validity
     const quote = new Quote({
       dealId: deal._id,
       salesperson: deal.salesperson,
-      channel: CHANNELS.includes(deal.channel) ? deal.channel : "Jodhpur",
+      channel,
       customer: { name: deal.customerName || "", phone: deal.customerPhone || "", email: deal.customerEmail || "", address: "" },
       date: istToday(),
       validDays: Number.isFinite(Number(c.validDays)) && c.validDays !== "" ? Number(c.validDays) : 15,
