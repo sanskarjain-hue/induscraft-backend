@@ -42,6 +42,9 @@ async function loadMonth(month) {
   return { cfg, computed, payouts, flags };
 }
 
+// The order fields the Payouts screen and its detail panel need.
+const brief = o => ({ id: o.id, customer: o.customer, date: o.date, value: o.value, commission: o.commission });
+
 // What can be paid to one person right now: delivered orders of the month that no live payout covers.
 function figures(person, payouts, flags = new Map()) {
   const mine = payouts.filter(p => p.key === person.key);
@@ -53,9 +56,9 @@ function figures(person, payouts, flags = new Map()) {
   const waitingOrders = person.orders.filter(o => !o.delivered && o.commission > 0);
   return {
     key: person.key, name: person.name, rate: person.rate, sales: person.sales, orderCount: person.orderCount,
-    payable: { amount: round2(payableOrders.reduce((s, o) => s + o.commission, 0)), orders: payableOrders.map(o => ({ id: o.id, customer: o.customer, value: o.value, commission: o.commission })) },
-    waiting: { amount: round2(waitingOrders.reduce((s, o) => s + o.commission, 0)), count: waitingOrders.length },
-    held: { amount: round2(heldOrders.reduce((s, o) => s + o.commission, 0)), count: heldOrders.length },
+    payable: { amount: round2(payableOrders.reduce((s, o) => s + o.commission, 0)), orders: payableOrders.map(brief) },
+    waiting: { amount: round2(waitingOrders.reduce((s, o) => s + o.commission, 0)), count: waitingOrders.length, orders: waitingOrders.map(brief) },
+    held: { amount: round2(heldOrders.reduce((s, o) => s + o.commission, 0)), count: heldOrders.length, orders: heldOrders.map(o => ({ ...brief(o), reason: (flags.get(o.id) || {}).reason || "" })) },
     paid: {
       amount: round2(mine.reduce((s, p) => s + p.amount, 0)),
       payouts: mine.sort((a, b) => a.batch - b.batch).map(p => ({ id: String(p._id), batch: p.batch, amount: p.amount, paidAt: p.paidAt, paidBy: p.paidBy, reference: p.reference || "", orderCount: p.orders.length })),
