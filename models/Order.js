@@ -94,6 +94,23 @@ const editLogSchema = new mongoose.Schema({
   changedAt: { type: Date, default: Date.now },
 });
 
+// Local expenses: costs a salesperson paid locally for this order (last-mile delivery, extra
+// polishing, a local vendor building a fabric sofa, ...). Kept apart from the admin cost breakdown
+// (`costs`). A sales user only ever receives, and can only change, the lines they added themselves
+// (see mergeLocalExpenses / viewFor in utils/access.js). QC never receives them. Orders saved before
+// this field existed simply have none (treated as an empty list everywhere, no migration).
+const localExpenseSchema = new mongoose.Schema({
+  id: String, // client-generated stable key, e.g. "le_1733480000000"
+  category: { type: String, enum: ["lastMile", "polishing", "localVendor", "other"], required: true },
+  note: { type: String, default: "" },
+  amount: { type: Number, required: true, min: 0 },
+  itemId: { type: String, default: "" }, // itemKey of the linked line item; "" = whole order
+  addedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
+  addedByName: String,
+  addedAt: { type: Date, default: Date.now },
+  updatedAt: Date,
+});
+
 const orderSchema = new mongoose.Schema({
   id: { type: String, required: true, unique: true },
   channel: {
@@ -124,6 +141,7 @@ const orderSchema = new mongoose.Schema({
   costApproved: { type: Boolean, default: false },
   marginOverride: { type: Boolean, default: false },
   costs: { type: Map, of: Number },
+  localExpenses: { type: [localExpenseSchema], default: [] },
   dispatchDetails: dispatchSchema,
   items: [itemSchema],
   payments: [paymentSchema],
