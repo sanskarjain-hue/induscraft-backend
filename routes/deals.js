@@ -5,6 +5,7 @@ const auth = require("../middleware/auth");
 const Deal = require("../models/Deal");
 const Quote = require("../models/Quote");
 const { staleInfo, STALE_DAYS } = require("../utils/staleDeals");
+const { withLegacy } = require("../utils/dealStages");
 
 // Keep in step with LOST_REASONS in the frontend (Pipeline.jsx).
 const LOST_REASONS = ["Price", "Bought elsewhere", "Still planning", "No response", "Budget cut", "Other"];
@@ -41,7 +42,7 @@ router.post("/", auth, async (req, res) => {
 const STALE_REASON = "No response";
 
 async function findStale(ids) {
-  const filter = { stage: { $in: OPEN_STAGES } };
+  const filter = { stage: { $in: withLegacy(OPEN_STAGES) } }; // old stage names too (renamed on load)
   if (ids) filter._id = { $in: ids };
   const deals = await Deal.find(filter);
   const quotes = deals.length

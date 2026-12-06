@@ -8,6 +8,7 @@ const User = require("../models/User");
 const Setting = require("../models/Setting");
 const Payout = require("../models/Payout");
 const C = require("../utils/commission");
+const { withLegacy, normalizeDeals } = require("../utils/dealStages");
 
 const CONFIG_KEY = "commissionConfig";
 const OPEN_STAGES = ["New Inquiry", "Warm", "Cold", "Negotiation"];
@@ -86,13 +87,15 @@ async function build(month, now) {
     User.find({ role: { $in: ["admin", "sales"] } }).select("name").lean(),
     Deal.find({ createdAt: { $gte: b.start, $lt: b.end } }).select(DEAL_FIELDS).lean(),
     Visit.find({ visitedAt: { $gte: b.start, $lt: b.end } }).select("channel level interests dealId customerName salesperson visitedAt").lean(),
-    Deal.find({ stage: { $in: OPEN_STAGES } }).select(DEAL_FIELDS).lean(),
+    Deal.find({ stage: { $in: withLegacy(OPEN_STAGES) } }).select(DEAL_FIELDS).lean(),
     Deal.find({ stage: "Lost", updatedAt: { $gte: b.start, $lt: b.end } }).select(DEAL_FIELDS).lean(),
     Payout.find({ month, voided: { $ne: true } }),
     Payout.find({ month: prev, voided: { $ne: true } }),
   ]);
   // The queries already filter by date and stage; filtering again here costs nothing and keeps
   // the counts and the rows on exactly the same list.
+  // Old stage names (before the June 2026 rename) count as their new ones.
+  [dealsRaw, openRaw, lostRaw].forEach(normalizeDeals);
   const deals = dealsRaw.filter(d => inMonth(d, "createdAt"));
   const visits = visitsRaw.filter(v => inMonth(v, "visitedAt"));
   const openDeals = openRaw.filter(d => OPEN_STAGES.includes(d.stage));
