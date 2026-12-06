@@ -4,7 +4,21 @@ const auth = require("../middleware/auth");
 const Order = require("../models/Order");
 const cloudinary = require("cloudinary").v2;
 const { STRIP_PROJECTION, stripEnabled, restorePhotoData, clientView } = require("../utils/photoData");
-const { getStores, channelFilter, canTouchChannel, viewFor, restoreHidden } = require("../utils/access");
+const { getStores, channelFilter, canTouchChannel, viewFor, restoreHidden, mergeLocalExpenses } = require("../utils/access");
+
+// Legacy data fallback: some older items carry values the schema no longer accepts (e.g. qcStatus "")
+// which made EVERY save of that order fail validation. Reset them to the schema's empty value on save,
+// in the incoming items and in the stored ones, instead of a one-time migration. Returns the count fixed.
+const QC_STATUS_OK = ["pass", "fail", null];
+function fixLegacyItemValues(items) {
+  let n = 0;
+  if (!Array.isArray(items)) return n;
+  for (const it of items) {
+    if (!it || typeof it !== "object") continue;
+    if (it.qcStatus !== undefined && !QC_STATUS_OK.includes(it.qcStatus)) { it.qcStatus = null; n++; }
+  }
+  return n;
+}
 
 // Every route here needs a logged-in user. Applied once, up front, so the :id check below can rely
 // on req.user (router.param callbacks run before a route's own middleware).
@@ -119,6 +133,8 @@ router.post("/", auth, async (req, res) => {
       return res.status(403).json({ error: "You can only create orders for your own store." });
     const body = { ...req.body };
     restoreHidden(body, { items: [] }, req.user.role); // a role without a field can't set it
+    const le = mergeLocalExpenses(body, { localExpenses: [] }, req.user);
+    if (le.error) return res.status(le.status || 400).json({ error: le.error });
     const order = new Order({ ...body, createdBy: req.user.id });
     await order.save();
 
@@ -183,6 +199,11 @@ router.put("/:id", auth, async (req, res) => {
           return res.status(403).json({ error: "You can't move an order to another store." });
         }
         restoreHidden(updateData, order, req.user.role);
+        // LOCAL EXPENSES GUARD: a sales user only changes their own lines; others' lines are kept.
+        // Runs on a fresh copy each attempt (updateData is re-merged against the re-fetched order).
+        const le = mergeLocalExpenses(updateData, order, req.user);
+        if (le.error) return res.status(le.status || 400).json({ error: le.error });
+        const fixedIncoming = fixLegacyItemValues(updateData.items);
 
         // SAVE GUARD: the client may hold a copy of this order without its embedded photo data
         // (the list leaves it out). Put the stored data back for any photo that arrives without it,
@@ -199,6 +220,7 @@ router.put("/:id", auth, async (req, res) => {
         if (updateData.items !== undefined) order.markModified("items");
         if (updateData.payments !== undefined) order.markModified("payments");
         if (updateData.costs !== undefined) order.markModified("costs");
+        if (updateData.localExpenses !== undefined) order.markModified("localExpenses");
         if (updateData.dispatchDetails !== undefined) order.markModified("dispatchDetails");
         if (updateData.customer !== undefined) order.markModified("customer");
         if (updateData.orderSheetFiles !== undefined) order.markModified("orderSheetFiles");
@@ -221,6 +243,12 @@ router.put("/:id", auth, async (req, res) => {
             changedAt: new Date(),
           });
           order.markModified("editLog");
+        }
+
+        const fixedStored = fixLegacyItemValues(order.items);
+        if (fixedIncoming || fixedStored) {
+          order.markModified("items");
+          console.log(`[legacy-fix] ${req.params.id}: reset invalid qcStatus on ${fixedIncoming + fixedStored} item(s)`);
         }
 
         await order.save();
