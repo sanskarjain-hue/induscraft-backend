@@ -52,14 +52,28 @@ router.put("/payment-accounts", auth, async (req, res) => {
 const COMPANY_KEY = "company";
 const COMPANY_FIELDS = { legalName: 200, gstin: 20, address: 1000, phone: 100, email: 200, website: 200, terms: 4000 };
 // Default terms for a store that has none saved (Sanskar, Dec 2026). A store's own terms replace it.
-const DEFAULT_TERMS = "No cancellation or refunds on customized orders.";
+const DEFAULT_TERMS = [
+  "1. This quotation is valid until the date shown above. Prices may change after that date.",
+  "2. An advance payment is required to confirm the order. The balance is payable before dispatch.",
+  "3. No cancellation or refunds on customized orders.",
+  "4. Delivery timelines are estimates counted from order confirmation and receipt of the advance. Delays caused by circumstances beyond our control may occur.",
+  "5. Solid wood is a natural material. Variations in grain, colour, knots and texture are natural and are not defects. Minor differences in size, colour or finish from samples, photographs or screens may occur.",
+  "6. Wood may expand or contract slightly with changes in humidity and temperature. Keep furniture away from direct sunlight, heat sources and water.",
+  "7. Please inspect the goods at delivery. Any transit damage must be reported within 48 hours of delivery, with photographs.",
+  "8. Warranty covers manufacturing defects only. It does not cover misuse, water or moisture damage, direct sunlight, or normal wear and tear.",
+  "9. The customer must ensure the furniture can be moved in (doors, lifts, staircases). Any extra handling, hoisting or carpentry needed at site is charged extra.",
+  "10. Orders that the customer asks us to hold after they are ready may attract storage charges.",
+].join("\n");
+const OLD_DEFAULT_TERMS = "No cancellation or refunds on customized orders.";
 
 function cleanCompany(src) {
   src = src && typeof src === "object" ? src : {};
   const out = {};
   for (const [k, max] of Object.entries(COMPANY_FIELDS)) out[k] = typeof src[k] === "string" ? src[k].trim().slice(0, max) : "";
   out.gstin = out.gstin.toUpperCase();
-  if (!out.terms) out.terms = DEFAULT_TERMS;
+  // Blank, or the one-line default that was briefly in use (saved as-is if Settings was saved then):
+  // use the full default set.
+  if (!out.terms || out.terms === OLD_DEFAULT_TERMS) out.terms = DEFAULT_TERMS;
   const days = Number(src.validDays);
   out.validDays = src.validDays === "" || src.validDays === undefined || src.validDays === null || !Number.isFinite(days) ? 15 : Math.min(365, Math.max(0, Math.round(days)));
   return out;
