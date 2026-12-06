@@ -51,12 +51,15 @@ router.put("/payment-accounts", auth, async (req, res) => {
 // gstin / ... at the top level) is used for every store until each store is saved on its own.
 const COMPANY_KEY = "company";
 const COMPANY_FIELDS = { legalName: 200, gstin: 20, address: 1000, phone: 100, email: 200, website: 200, terms: 4000 };
+// Default terms for a store that has none saved (Sanskar, Dec 2026). A store's own terms replace it.
+const DEFAULT_TERMS = "No cancellation or refunds on customized orders.";
 
 function cleanCompany(src) {
   src = src && typeof src === "object" ? src : {};
   const out = {};
   for (const [k, max] of Object.entries(COMPANY_FIELDS)) out[k] = typeof src[k] === "string" ? src[k].trim().slice(0, max) : "";
   out.gstin = out.gstin.toUpperCase();
+  if (!out.terms) out.terms = DEFAULT_TERMS;
   const days = Number(src.validDays);
   out.validDays = src.validDays === "" || src.validDays === undefined || src.validDays === null || !Number.isFinite(days) ? 15 : Math.min(365, Math.max(0, Math.round(days)));
   return out;
