@@ -8,6 +8,7 @@ const Setting = require("../models/Setting");
 const Payout = require("../models/Payout");
 const Flag = require("../models/CommissionFlag");
 const C = require("../utils/commission");
+const { withLegacy, normalizeDeals } = require("../utils/dealStages");
 
 const CONFIG_KEY = "commissionConfig";
 const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
@@ -43,7 +44,7 @@ const daysSince = (dateStr, now) => Math.floor((now - new Date(dateStr)) / 86400
 // What the person's open deals could add, and how much is going cold. Current month only.
 async function pipelineFor(name, sales, cfg, now) {
   const key = C.normName(name);
-  const deals = (await Deal.find({ stage: { $in: OPEN_STAGES } }).select("salesperson stage estimatedValue lastContacted createdAt").lean())
+  const deals = normalizeDeals(await Deal.find({ stage: { $in: withLegacy(OPEN_STAGES) } }).select("salesperson stage estimatedValue lastContacted createdAt").lean())
     .filter(d => C.normName(d.salesperson) === key);
   const sum = list => list.reduce((s, d) => s + (Number(d.estimatedValue) || 0), 0);
 

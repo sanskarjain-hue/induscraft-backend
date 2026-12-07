@@ -1,4 +1,5 @@
 const mongoose = require("mongoose");
+const { LEGACY } = require("../utils/dealStages");
 
 const logSchema = new mongoose.Schema({
   text: String,
@@ -33,6 +34,15 @@ const dealSchema = new mongoose.Schema({
   logs: [logSchema],
   createdAt: { type: Date, default: Date.now },
   updatedAt: { type: Date, default: Date.now },
+});
+
+// Deals saved before the June 2026 rename carry an old stage name: read and save them as the new one.
+dealSchema.post("init", function () {
+  if (LEGACY[this.stage]) this.stage = LEGACY[this.stage];
+});
+dealSchema.pre("validate", function (next) {
+  if (LEGACY[this.stage]) this.stage = LEGACY[this.stage];
+  next();
 });
 
 dealSchema.pre("save", function (next) {
