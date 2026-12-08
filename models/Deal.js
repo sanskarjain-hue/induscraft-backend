@@ -8,6 +8,10 @@ const logSchema = new mongoose.Schema({
 });
 
 const dealSchema = new mongoose.Schema({
+  // Enquiry number per store, e.g. "BL-E-0012" (see utils/dealNumber.js). Given when the deal is
+  // first saved; older deals are numbered at server start (backfillDealNumbers). A deal that can't be
+  // placed in a store has none, and the app shows it without a number.
+  number: String,
   customerName: { type: String, required: true },
   customerPhone: String,
   customerEmail: String,
@@ -43,6 +47,15 @@ dealSchema.post("init", function () {
 dealSchema.pre("validate", function (next) {
   if (LEGACY[this.stage]) this.stage = LEGACY[this.stage];
   next();
+});
+
+// A deal gets its enquiry number on its first save that can place it in a store, whichever route
+// saved it. A number, once given, never changes.
+dealSchema.pre("validate", async function () {
+  if (!this.number) {
+    const { assignDealNumber } = require("../utils/dealNumber");
+    await assignDealNumber(this);
+  }
 });
 
 dealSchema.pre("save", function (next) {

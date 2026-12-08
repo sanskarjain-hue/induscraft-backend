@@ -28,7 +28,9 @@ router.get("/", auth, async (req, res) => {
 // POST /api/deals — create deal
 router.post("/", auth, async (req, res) => {
   try {
-    const deal = new Deal({ ...req.body, salesperson: req.body.salesperson || req.user.name });
+    // The enquiry number is given by the server (utils/dealNumber.js), never taken from the client.
+    const { number, ...body } = req.body || {};
+    const deal = new Deal({ ...body, salesperson: body.salesperson || req.user.name });
     await deal.save();
     res.status(201).json(deal);
   } catch (err) {
@@ -124,7 +126,8 @@ router.patch("/:id", auth, async (req, res) => {
     // Salesperson can only update their own deals
     if (req.user.role !== "admin" && deal.salesperson !== req.user.name)
       return res.status(403).json({ error: "Not authorized" });
-    Object.assign(deal, req.body);
+    const { number, ...changes } = req.body || {}; // the enquiry number can't be changed
+    Object.assign(deal, changes);
     deal.updatedAt = new Date();
     await deal.save();
     res.json(deal);

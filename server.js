@@ -31,6 +31,7 @@ app.use("/api/overview", require("./routes/overview"));
 app.use("/api/customers", require("./routes/customers"));
 app.use("/api/settings", require("./routes/settings"));
 app.use("/api/quotes", require("./routes/quotes"));
+app.use("/api/reports", require("./routes/reports"));
 
 // ── TEMP: migrate deal stages ─────────────────────────────
 app.get("/api/migrate-deal-stages", async (req, res) => {
@@ -75,7 +76,13 @@ mongoose
   .then(() => {
     console.log("MongoDB connected");
     const PORT = process.env.PORT || 5000;
-    app.listen(PORT, () => console.log(`Server running on port ${PORT}`));
+    // Enquiry numbers for leads saved before numbering existed (oldest first, per store), done before
+    // the server takes requests so new leads always continue after the old ones. Only touches leads
+    // with no number, so after the first start it finds nothing to do. See utils/dealNumber.js.
+    require("./utils/dealNumber").backfillDealNumbers()
+      .then(r => { if (r.numbered || r.skipped) console.log(`[deal-numbers] numbered ${r.numbered} lead(s); ${r.skipped} have no store and stay unnumbered`); })
+      .catch(err => console.error("[deal-numbers] backfill failed:", err.message))
+      .finally(() => app.listen(PORT, () => console.log(`Server running on port ${PORT}`)));
   })
   .catch((err) => {
     console.error("MongoDB connection error:", err);
