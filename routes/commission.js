@@ -86,7 +86,7 @@ router.get("/", async (req, res) => {
       $or: [{ date: { $regex: `^(${prev}|${month})` } }, { createdAt: { $gte: lo, $lt: hi } }],
     }).select("id channel date createdAt salesperson value status customer.name items.stageIndex").lean();
 
-    const users = await User.find({ role: { $in: ["admin", "sales"] } }).select("name").lean();
+    const users = await User.find({ role: { $in: ["admin", "sales"] } }).select("name role").lean();
     const names = users.map(u => u.name);
 
     const cur = C.computeMonth(orders, month, cfg, names);
@@ -112,7 +112,18 @@ router.get("/", async (req, res) => {
     };
 
     if (req.user.role === "admin") {
-      body.people = cur.people.map(p => ({ ...mark(p), flagged: p.orders.filter(o => flagged.has(o.id)).length, prev: prevOf(p.key) }));
+      // Every salesperson gets a row, even with no orders yet this month (a ₹0 row), so the
+      // team list doesn't shrink to whoever happens to have sold so far.
+      const listed = new Set(cur.people.map(p => p.key));
+      const idle = [];
+      for (const u of users) {
+        const key = C.normName(u.name);
+        if (u.role !== "sales" || !key || listed.has(key)) continue;
+        listed.add(key);
+        idle.push({ key, name: String(u.name).trim().replace(/\s+/g, " "), ...C.summarise([], cfg) });
+      }
+      idle.sort((a, b) => a.name.localeCompare(b.name));
+      body.people = [...cur.people, ...idle].map(p => ({ ...mark(p), flagged: p.orders.filter(o => flagged.has(o.id)).length, prev: prevOf(p.key) }));
       body.unmatched = cur.unmatched;
     }
     res.json(body);
