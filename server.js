@@ -31,6 +31,7 @@ app.use("/api/overview", require("./routes/overview"));
 app.use("/api/customers", require("./routes/customers"));
 app.use("/api/settings", require("./routes/settings"));
 app.use("/api/quotes", require("./routes/quotes"));
+app.use("/api/reports", require("./routes/reports"));
 
 // ── TEMP: migrate deal stages ─────────────────────────────
 app.get("/api/migrate-deal-stages", async (req, res) => {
