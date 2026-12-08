@@ -66,7 +66,7 @@ router.get("/daily", auth, async (req, res) => {
 
     // ── Enquiries ──
     const dealRows = await Deal.find({ createdAt: { $gte: day.start, $lt: day.end } })
-      .select("customerName channel salesperson source stage estimatedValue createdAt").lean();
+      .select("customerName channel salesperson source enquiry stage estimatedValue createdAt").lean();
     const todaysDeals = dealRows.filter(d => inDay(d.createdAt, day));
 
     // Fallback store for deals saved without a channel: the salesperson's only store.
@@ -90,6 +90,7 @@ router.get("/daily", auth, async (req, res) => {
         channel: d.channel,
         salesperson: d.salesperson,
         source: d.source || "",
+        enquiry: d.enquiry || "",
         createdAt: d.createdAt,
       }));
 
