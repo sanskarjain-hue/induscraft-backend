@@ -119,6 +119,46 @@ router.put("/company", auth, async (req, res) => {
   }
 });
 
+// ── COSTING (internal margin maths, admin) ──
+// Order values include GST. The Costs tab takes the GST owed on the sale out of the order value
+// before working out the margin: GST = value x rate / (100 + rate). One rate for every store.
+const COSTING_KEY = "costing";
+const DEFAULT_GST_RATE = 18;
+function cleanCosting(v) {
+  const raw = v && v.gstRate;
+  const r = raw === undefined || raw === null || raw === "" ? NaN : Number(raw);
+  return { gstRate: Number.isFinite(r) && r >= 0 && r <= 100 ? r : DEFAULT_GST_RATE };
+}
+
+// GET /api/settings/costing — admin and accountant (the roles that see margins). { costing: { gstRate } }
+router.get("/costing", auth, async (req, res) => {
+  try {
+    if (!["admin", "accountant"].includes(req.user.role)) return res.status(403).json({ error: "Not authorized" });
+    const doc = await Setting.findOne({ key: COSTING_KEY });
+    res.json({ costing: cleanCosting(doc && doc.value), defaults: { gstRate: DEFAULT_GST_RATE } });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// PUT /api/settings/costing { costing: { gstRate } } — admin only.
+router.put("/costing", auth, async (req, res) => {
+  try {
+    if (req.user.role !== "admin") return res.status(403).json({ error: "Admin only" });
+    const raw = req.body && req.body.costing && req.body.costing.gstRate;
+    const r = raw === undefined || raw === null || raw === "" ? NaN : Number(raw);
+    if (!Number.isFinite(r) || r < 0 || r > 100) return res.status(400).json({ error: "GST rate must be between 0 and 100." });
+    const doc = await Setting.findOneAndUpdate(
+      { key: COSTING_KEY },
+      { value: { gstRate: r }, updatedBy: req.user.id, updatedAt: new Date() },
+      { upsert: true, new: true }
+    );
+    res.json({ costing: cleanCosting(doc.value), defaults: { gstRate: DEFAULT_GST_RATE } });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 /** One store's company details (used for a new quote's default terms and validity). */
 async function companyFor(channel) {
   const doc = await Setting.findOne({ key: COMPANY_KEY }).lean();

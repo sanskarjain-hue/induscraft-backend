@@ -6,8 +6,8 @@
  *  - Rows:    a "sales" user sees only orders from the store channels listed on their user record
  *             (User.stores). Admin, QC and accountant see every order.
  *  - Columns: money fields are removed from what the server sends, not just hidden on screen.
- *               sales -> vendor cost (item vendorCost, order costs)
- *               qc    -> every amount (value, advance, payments, costs, item price, item vendorCost)
+ *               sales -> internal costs (item vendorCost and polishCost, order costs)
+ *               qc    -> every amount (value, advance, payments, costs, item price, vendorCost, polishCost)
  *             admin and accountant get everything.
  *  - Local expenses: a sales user receives only the lines they added themselves; QC receives none.
  *
@@ -21,8 +21,8 @@ const STORE_CHANNELS = ["Bangalore", "Pune", "Jodhpur", "Website", "Wholesale"];
 
 // Fields each role must never receive (and must never be able to write).
 const HIDDEN = {
-  sales: { order: ["costs"], item: ["vendorCost"] },
-  qc: { order: ["value", "advance", "payments", "costs", "localExpenses"], item: ["price", "vendorCost"] },
+  sales: { order: ["costs"], item: ["vendorCost", "polishCost"] },
+  qc: { order: ["value", "advance", "payments", "costs", "localExpenses"], item: ["price", "vendorCost", "polishCost"] },
 };
 
 /** null = unrestricted (not a sales user); otherwise the array of channels this user may touch. */

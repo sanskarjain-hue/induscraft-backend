@@ -54,6 +54,10 @@ const itemSchema = new mongoose.Schema({
   finishingProgress: { type: Map, of: String },
   vendorId: { type: mongoose.Schema.Types.ObjectId, ref: "Vendor" },
   vendorCost: { type: Number, default: 0 },
+  // Internal polishing cost for this line (the whole line, not per unit). Admin-only, counts in the
+  // margin on the Costs tab. Older items don't have it (treated as 0). A fixed rate table per item
+  // type may fill it in later.
+  polishCost: { type: Number, default: 0 },
   committedDate: String,
   actualDate: String,
   stageIndex: { type: Number, default: 0 },
