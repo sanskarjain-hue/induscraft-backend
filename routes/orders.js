@@ -131,6 +131,9 @@ router.post("/", auth, async (req, res) => {
       return res.status(403).json({ error: "Not authorized" });
     if (!canTouchChannel(await getStores(req), req.body.channel))
       return res.status(403).json({ error: "You can only create orders for your own store." });
+    // A "/" in the ID breaks the order's URL (/api/orders/:id), so nothing on it could be saved.
+    if (typeof req.body.id === "string" && req.body.id.includes("/"))
+      return res.status(400).json({ error: 'Order ID can\'t contain "/". Use "-" instead.' });
     const body = { ...req.body };
     restoreHidden(body, { items: [] }, req.user.role); // a role without a field can't set it
     const le = mergeLocalExpenses(body, { localExpenses: [] }, req.user);
@@ -175,6 +178,10 @@ router.put("/:id", auth, async (req, res) => {
     const updateData = { ...rest, updatedAt: new Date() };
 
     if (newId && newId !== req.params.id) {
+      // A NEW ID can't contain "/" (it breaks the order's URL). An old ID that already has one
+      // keeps working: the frontend encodes it, and saving without renaming is still allowed.
+      if (String(newId).includes("/"))
+        return res.status(400).json({ error: 'Order ID can\'t contain "/". Use "-" instead.' });
       const conflict = await Order.findOne({ id: newId });
       if (conflict) return res.status(409).json({ error: `Order ID ${newId} already exists` });
       updateData.id = newId;
