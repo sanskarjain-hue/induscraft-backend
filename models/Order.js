@@ -113,6 +113,10 @@ const localExpenseSchema = new mongoose.Schema({
 
 const orderSchema = new mongoose.Schema({
   id: { type: String, required: true, unique: true },
+  // Random key the New Order form sends with its create request. If the same request arrives twice
+  // (reply lost, form retried), the server returns the order it already made instead of a duplicate.
+  // Orders created before this field existed have none.
+  clientRef: { type: String, index: true },
   channel: {
     type: String,
     enum: ["Bangalore", "Pune", "Jodhpur", "Website", "Wholesale"],

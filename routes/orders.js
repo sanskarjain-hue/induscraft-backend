@@ -5,6 +5,7 @@ const Order = require("../models/Order");
 const cloudinary = require("cloudinary").v2;
 const { STRIP_PROJECTION, stripEnabled, restorePhotoData, clientView } = require("../utils/photoData");
 const { getStores, channelFilter, canTouchChannel, viewFor, restoreHidden, mergeLocalExpenses } = require("../utils/access");
+const { takeOrderId, previewOrderId, canRenameOrderId } = require("../utils/orderNumber");
 
 // Legacy data fallback: some older items carry values the schema no longer accepts (e.g. qcStatus "")
 // which made EVERY save of that order fail validation. Reset them to the schema's empty value on save,
@@ -70,20 +71,18 @@ function collectPublicIds(order) {
   return ids;
 }
 
-// GET /api/orders/next-id?channel=BL — returns next sequential order ID for a channel
+// GET /api/orders/next-id?channel=Bangalore — what the next order ID for a store will probably be.
+// Only a preview for the New Order form: it takes nothing. The real ID is given when the order is
+// created (POST below), so two people with the form open at once still get different IDs.
 router.get("/next-id", auth, async (req, res) => {
   try {
-    const prefixes = { Bangalore: "BL", Pune: "PU", Jodhpur: "JD", Website: "WB", Wholesale: "WS" };
-    const prefix = prefixes[req.query.channel];
-    if (!prefix) return res.status(400).json({ error: "Invalid channel" });
+    const id = await previewOrderId(req.query.channel);
+    if (!id) return res.status(400).json({ error: "Invalid channel" });
     if (!canTouchChannel(await getStores(req), req.query.channel))
       return res.status(403).json({ error: "Not your store." });
-    const orders = await Order.find({ id: new RegExp(`^${prefix}-`) }, { id: 1 });
-    const nums = orders.map(o => parseInt(o.id.replace(`${prefix}-`, "")) || 0).filter(n => !isNaN(n));
-    const next = nums.length > 0 ? Math.max(...nums) + 1 : 1;
-    res.json({ id: `${prefix}-${String(next).padStart(4, "0")}` });
+    res.json({ id, preview: true });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    res.status(err.status || 500).json({ error: err.message });
   }
 });
 
@@ -124,22 +123,48 @@ router.get("/:id", auth, async (req, res) => {
   }
 });
 
-// POST /api/orders — create order
+// POST /api/orders — create order. The order ID is given here by the server (utils/orderNumber.js):
+// the next number of the order's store. Any id sent by the client is ignored.
 router.post("/", auth, async (req, res) => {
   try {
     if (!["admin", "sales"].includes(req.user.role))
       return res.status(403).json({ error: "Not authorized" });
     if (!canTouchChannel(await getStores(req), req.body.channel))
       return res.status(403).json({ error: "You can only create orders for your own store." });
-    // A "/" in the ID breaks the order's URL (/api/orders/:id), so nothing on it could be saved.
-    if (typeof req.body.id === "string" && req.body.id.includes("/"))
-      return res.status(400).json({ error: 'Order ID can\'t contain "/". Use "-" instead.' });
-    const body = { ...req.body };
+
+    // Same request sent again (e.g. the reply was lost and the form retried): hand back the order
+    // that request already created instead of making a second one with the next number.
+    const clientRef = typeof req.body.clientRef === "string" && req.body.clientRef.trim() ? req.body.clientRef.trim().slice(0, 100) : "";
+    if (clientRef) {
+      const already = await Order.findOne({ clientRef, createdBy: req.user.id });
+      if (already) return res.status(200).json(viewFor(req, already));
+    }
+
+    const { id: _ignoredId, ...body } = req.body;
+    if (clientRef) body.clientRef = clientRef;
     restoreHidden(body, { items: [] }, req.user.role); // a role without a field can't set it
     const le = mergeLocalExpenses(body, { localExpenses: [] }, req.user);
     if (le.error) return res.status(le.status || 400).json({ error: le.error });
-    const order = new Order({ ...body, createdBy: req.user.id });
-    await order.save();
+
+    // Take the next ID and save. If that ID somehow exists already (an order renamed to it in the
+    // same moment), take the next one; the counter never goes back, so this ends.
+    let order;
+    for (let attempt = 0; ; attempt++) {
+      const id = await takeOrderId(body.channel);
+      const items = Array.isArray(body.items)
+        ? body.items.map((it, idx) => ({ ...it, id: `i_${id}_${idx}` }))
+        : body.items;
+      order = new Order({ ...body, items, id, createdBy: req.user.id });
+      try {
+        await order.save();
+        break;
+      } catch (saveErr) {
+        const dupId = saveErr && saveErr.code === 11000 &&
+          (saveErr.keyPattern ? "id" in saveErr.keyPattern : /index: id_1 /.test(String(saveErr.message)));
+        if (dupId && attempt < 5) continue;
+        throw saveErr;
+      }
+    }
 
     if (order.customer?.phone) {
       const Customer = require("../models/Customer");
@@ -155,7 +180,7 @@ router.post("/", auth, async (req, res) => {
 
     res.status(201).json(viewFor(req, order));
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    res.status(err.status || 500).json({ error: err.message });
   }
 });
 
@@ -178,6 +203,9 @@ router.put("/:id", auth, async (req, res) => {
     const updateData = { ...rest, updatedAt: new Date() };
 
     if (newId && newId !== req.params.id) {
+      // Only Sanskar's account may change an order's ID (utils/orderNumber.js ORDER_ID_RENAMERS).
+      if (!(await canRenameOrderId(req)))
+        return res.status(403).json({ error: "Order IDs can't be changed. Ask Sanskar if one is wrong." });
       // A NEW ID can't contain "/" (it breaks the order's URL). An old ID that already has one
       // keeps working: the frontend encodes it, and saving without renaming is still allowed.
       if (String(newId).includes("/"))
