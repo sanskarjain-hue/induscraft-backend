@@ -6,6 +6,7 @@ const cloudinary = require("cloudinary").v2;
 const { STRIP_PROJECTION, stripEnabled, restorePhotoData, clientView } = require("../utils/photoData");
 const { getStores, channelFilter, canTouchChannel, viewFor, restoreHidden, mergeLocalExpenses } = require("../utils/access");
 const { takeOrderId, previewOrderId, canRenameOrderId } = require("../utils/orderNumber");
+const { isPaymentEditor, sumPayments, describePayment, cleanPaymentFields, findPayment, mergePayments, inr } = require("../utils/payments");
 
 // Legacy data fallback: some older items carry values the schema no longer accepts (e.g. qcStatus "")
 // which made EVERY save of that order fail validation. Reset them to the schema's empty value on save,
@@ -238,6 +239,10 @@ router.put("/:id", auth, async (req, res) => {
         // Runs on a fresh copy each attempt (updateData is re-merged against the re-fetched order).
         const le = mergeLocalExpenses(updateData, order, req.user);
         if (le.error) return res.status(le.status || 400).json({ error: le.error });
+        // PAYMENTS GUARD: this save can only ADD payments (stamped with this user). Existing payments
+        // are kept exactly as stored; changing or deleting one goes through the editor-only routes below.
+        const pay = mergePayments(updateData, order, req.user);
+        if (pay.error) return res.status(pay.status || 400).json({ error: pay.error });
         const fixedIncoming = fixLegacyItemValues(updateData.items);
 
         // SAVE GUARD: the client may hold a copy of this order without its embedded photo data
@@ -253,7 +258,7 @@ router.put("/:id", auth, async (req, res) => {
         Object.assign(order, updateData);
 
         if (updateData.items !== undefined) order.markModified("items");
-        if (updateData.payments !== undefined) order.markModified("payments");
+        if (updateData.payments !== undefined) { order.markModified("payments"); order.markModified("advance"); }
         if (updateData.costs !== undefined) order.markModified("costs");
         if (updateData.localExpenses !== undefined) order.markModified("localExpenses");
         if (updateData.dispatchDetails !== undefined) order.markModified("dispatchDetails");
@@ -272,11 +277,16 @@ router.put("/:id", auth, async (req, res) => {
         // the frontend, so this fallback is what guarantees nothing saves silently.
         {
           if (!order.editLog) order.editLog = [];
-          order.editLog.push({
+          // A payment save gets one detailed line per payment added instead of the generic label.
+          const label = editLogEntry && editLogEntry.field;
+          if (!(pay.added.length && (!label || label === "Payment logged"))) order.editLog.push({
             changedBy: req.user.name || "Unknown",
             field: (editLogEntry && editLogEntry.field) || "Order updated",
             changedAt: new Date(),
           });
+          for (const p of pay.added) {
+            order.editLog.push({ changedBy: req.user.name || "Unknown", field: `Payment logged: ${describePayment(p)}`, changedAt: new Date() });
+          }
           order.markModified("editLog");
         }
 
@@ -427,6 +437,67 @@ router.patch("/:id/payment", auth, async (req, res) => {
     order.markModified("payments");
     await order.save();
     res.json(viewFor(req, order));
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ── EDIT / DELETE ONE PAYMENT — payment editor only (the login "sanskar", see utils/payments.js) ──
+// Both recalculate the stored advance as the sum of the payments and add an edit-history line
+// with who did it and the old / new amount.
+async function paymentEditorOnly(req, res) {
+  if (await isPaymentEditor(req)) return true;
+  res.status(403).json({ error: "Only Sanskar can edit or delete payments." });
+  return false;
+}
+
+// PUT /api/orders/:id/payments/:paymentId — edit amount, date, mode or reference
+router.put("/:id/payments/:paymentId", auth, async (req, res) => {
+  try {
+    if (!(await paymentEditorOnly(req, res))) return;
+    const c = cleanPaymentFields(req.body, { partial: true });
+    if (c.error) return res.status(400).json({ error: c.error });
+
+    const order = await Order.findOne({ id: req.params.id });
+    if (!order) return res.status(404).json({ error: "Order not found" });
+    const p = findPayment(order.payments, req.params.paymentId);
+    if (!p) return res.status(404).json({ error: "Payment not found. It may have been deleted already." });
+
+    const before = { amount: p.amount, date: p.date, mode: p.mode, ref: p.ref };
+    const changes = [];
+    if (c.fields.amount !== undefined && c.fields.amount !== p.amount) changes.push(`amount ${inr(p.amount)} → ${inr(c.fields.amount)}`);
+    if (c.fields.date !== undefined && c.fields.date !== (p.date || "")) changes.push(`date ${p.date || "-"} → ${c.fields.date || "-"}`);
+    if (c.fields.mode !== undefined && c.fields.mode !== (p.mode || "")) changes.push(`mode ${p.mode || "-"} → ${c.fields.mode || "-"}`);
+    if (c.fields.ref !== undefined && c.fields.ref !== (p.ref || "")) changes.push(`reference ${p.ref || "-"} → ${c.fields.ref || "-"}`);
+    if (!changes.length) return res.json(viewFor(req, clientView(order)));
+
+    Object.assign(p, c.fields);
+    order.advance = sumPayments(order.payments);
+    order.editLog.push({ changedBy: req.user.name || "Unknown", field: `Payment edited: ${describePayment(before)}: ${changes.join(", ")}`, changedAt: new Date() });
+    order.markModified("payments");
+    await order.save();
+    res.json(viewFor(req, clientView(order)));
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// DELETE /api/orders/:id/payments/:paymentId — delete one payment
+router.delete("/:id/payments/:paymentId", auth, async (req, res) => {
+  try {
+    if (!(await paymentEditorOnly(req, res))) return;
+    const order = await Order.findOne({ id: req.params.id });
+    if (!order) return res.status(404).json({ error: "Order not found" });
+    const p = findPayment(order.payments, req.params.paymentId);
+    if (!p) return res.status(404).json({ error: "Payment not found. It may have been deleted already." });
+
+    const gone = { amount: p.amount, date: p.date, mode: p.mode };
+    order.payments = order.payments.filter(x => x !== p);
+    order.advance = sumPayments(order.payments);
+    order.editLog.push({ changedBy: req.user.name || "Unknown", field: `Payment deleted: ${describePayment(gone)}${p.by ? `, logged by ${p.by}` : ""}`, changedAt: new Date() });
+    order.markModified("payments");
+    await order.save();
+    res.json(viewFor(req, clientView(order)));
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
