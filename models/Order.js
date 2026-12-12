@@ -68,6 +68,10 @@ const itemSchema = new mongoose.Schema({
 });
 
 const paymentSchema = new mongoose.Schema({
+  // The app's own key for the payment (e.g. "p1733990000000"). Kept so a save that is retried after
+  // it already went through matches the saved payment instead of adding it twice. Older payments
+  // don't have it and are matched by _id (see utils/payments.js).
+  id: String,
   date: String,
   amount: Number,
   mode: String,
