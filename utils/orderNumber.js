@@ -14,14 +14,20 @@
  *  - Old or odd IDs are read safely: only the digits right after "BL-" count, so "BL-0942/936"
  *    counts as 942, and an ID with no number (e.g. "BL-OLD") is ignored.
  *
- * Renaming an existing order's ID is allowed only for the usernames in ORDER_ID_RENAMERS.
+ *  - A store can be given a starting number in START_AT (Bangalore starts at BL-0951, Dec 14 2026).
+ *    It only ever pushes the counter up: once orders pass it, it does nothing. No database script.
+ *
+ * Anyone who can open Edit Order may rename an order's ID again (lock removed Dec 14 2026). A rename
+ * can't take an ID or a number another order already has (routes/orders.js), and a renamed number
+ * above the counter pushes the counter past it (step 1 of takeOrderId), so auto IDs never collide.
  */
 const PREFIX = { Bangalore: "BL", Pune: "PU", Jodhpur: "JD", Website: "WB", Wholesale: "WS" };
 const COUNTER_KEY = "orderCounter";
 
-// Only these accounts may change an existing order's ID (Sanskar, Dec 2026). Matched on the login
-// username, which is unique.
-const ORDER_ID_RENAMERS = ["sanskar"];
+// The next new order of a store is at least this number (Sanskar, Dec 14 2026: Bangalore continues
+// from BL-0951). Has no effect once a store's orders are past it.
+const START_AT = { BL: 951 };
+const floorOf = prefix => Math.max(0, (Number(START_AT[prefix]) || 0) - 1);
 
 const escapeRe = s => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -60,7 +66,7 @@ async function takeOrderId(channel) {
   if (!prefix) throw Object.assign(new Error("Pick a valid store for the order."), { status: 400 });
   const path = "value." + prefix;
   // 1) raise the counter to the highest ID already used (no-op once it is past it)
-  const used = await highestUsed(prefix);
+  const used = Math.max(await highestUsed(prefix), floorOf(prefix));
   await upsertCounter({ $max: { [path]: used }, $set: { updatedAt: new Date() } });
   // 2) take the next number in one atomic step
   const doc = await upsertCounter({ $inc: { [path]: 1 }, $set: { updatedAt: new Date() } });
@@ -72,14 +78,20 @@ async function previewOrderId(channel) {
   const prefix = PREFIX[channel];
   if (!prefix) return null;
   const [used, counter] = await Promise.all([highestUsed(prefix), counterValue(prefix)]);
-  return format(prefix, Math.max(used, counter) + 1);
+  return format(prefix, Math.max(used, counter, floorOf(prefix)) + 1);
 }
 
-/** true when the logged-in user may rename an existing order's ID. */
-async function canRenameOrderId(req) {
-  const User = require("../models/User");
-  const u = await User.findById(req.user.id).select("username").lean();
-  return !!(u && ORDER_ID_RENAMERS.includes(String(u.username || "").toLowerCase()));
+/**
+ * Another order (not `exceptId`) that already uses the same store number as `newId`, written any way
+ * ("BL-951" and "BL-0951" are the same number). null when the number is free or newId has none.
+ */
+async function sameNumberOrder(newId, exceptId) {
+  const Order = require("../models/Order");
+  const prefix = Object.values(PREFIX).find(p => String(newId || "").startsWith(p + "-"));
+  const n = prefix ? numberOf(newId, prefix) : 0;
+  if (!n) return null;
+  const rows = await Order.find({ id: new RegExp(`^${escapeRe(prefix)}-0*${n}(?!\\d)`) }, { id: 1 }).lean();
+  return rows.find(o => o.id !== exceptId && numberOf(o.id, prefix) === n) || null;
 }
 
-module.exports = { PREFIX, ORDER_ID_RENAMERS, numberOf, takeOrderId, previewOrderId, canRenameOrderId };
+module.exports = { PREFIX, START_AT, numberOf, takeOrderId, previewOrderId, sameNumberOrder };

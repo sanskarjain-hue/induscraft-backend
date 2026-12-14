@@ -5,7 +5,7 @@ const Order = require("../models/Order");
 const cloudinary = require("cloudinary").v2;
 const { STRIP_PROJECTION, stripEnabled, restorePhotoData, clientView } = require("../utils/photoData");
 const { getStores, channelFilter, canTouchChannel, viewFor, restoreHidden, mergeLocalExpenses } = require("../utils/access");
-const { takeOrderId, previewOrderId, canRenameOrderId } = require("../utils/orderNumber");
+const { takeOrderId, previewOrderId, sameNumberOrder } = require("../utils/orderNumber");
 const { isPaymentEditor, sumPayments, describePayment, cleanPaymentFields, findPayment, mergePayments, inr } = require("../utils/payments");
 
 // Legacy data fallback: some older items carry values the schema no longer accepts (e.g. qcStatus "")
@@ -204,15 +204,16 @@ router.put("/:id", auth, async (req, res) => {
     const updateData = { ...rest, updatedAt: new Date() };
 
     if (newId && newId !== req.params.id) {
-      // Only Sanskar's account may change an order's ID (utils/orderNumber.js ORDER_ID_RENAMERS).
-      if (!(await canRenameOrderId(req)))
-        return res.status(403).json({ error: "Order IDs can't be changed. Ask Sanskar if one is wrong." });
       // A NEW ID can't contain "/" (it breaks the order's URL). An old ID that already has one
       // keeps working: the frontend encodes it, and saving without renaming is still allowed.
       if (String(newId).includes("/"))
         return res.status(400).json({ error: 'Order ID can\'t contain "/". Use "-" instead.' });
       const conflict = await Order.findOne({ id: newId });
       if (conflict) return res.status(409).json({ error: `Order ID ${newId} already exists` });
+      // Same number written differently ("BL-951" when BL-0951 exists) would be a second order with
+      // that number: refused too. The order's own current ID doesn't count.
+      const sameNum = await sameNumberOrder(newId, req.params.id);
+      if (sameNum) return res.status(409).json({ error: `Order ${sameNum.id} already has that number` });
       updateData.id = newId;
     }
 
