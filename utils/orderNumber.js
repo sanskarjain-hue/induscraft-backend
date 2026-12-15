@@ -17,9 +17,10 @@
  *  - A store can be given a starting number in START_AT (Bangalore starts at BL-0951, Dec 14 2026).
  *    It only ever pushes the counter up: once orders pass it, it does nothing. No database script.
  *
- * Anyone who can open Edit Order may rename an order's ID again (lock removed Dec 14 2026). A rename
- * can't take an ID or a number another order already has (routes/orders.js), and a renamed number
- * above the counter pushes the counter past it (step 1 of takeOrderId), so auto IDs never collide.
+ * An ID can be typed on the New Order form (Dec 15 2026). A typed ID can't take an ID or a number
+ * another order already has (routes/orders.js), and a typed number above the counter pushes the counter
+ * past it (step 1 of takeOrderId), so auto IDs never collide. Once an order is saved its ID can NEVER
+ * change, for anyone (iron-clad rule, Sanskar Dec 15 2026; PUT refuses it).
  */
 const PREFIX = { Bangalore: "BL", Pune: "PU", Jodhpur: "JD", Website: "WB", Wholesale: "WS" };
 const COUNTER_KEY = "orderCounter";

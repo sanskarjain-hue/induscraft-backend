@@ -125,7 +125,9 @@ router.get("/:id", auth, async (req, res) => {
 });
 
 // POST /api/orders — create order. The order ID is given here by the server (utils/orderNumber.js):
-// the next number of the order's store. Any id sent by the client is ignored.
+// the next number of the order's store. If the New Order form sends an ID that was typed in (Dec 15
+// 2026: typing is allowed again), that ID is used instead, with the same checks as a rename: no "/",
+// not an ID or number another order already has. Auto numbers then carry on past it.
 router.post("/", auth, async (req, res) => {
   try {
     if (!["admin", "sales"].includes(req.user.role))
@@ -141,8 +143,17 @@ router.post("/", auth, async (req, res) => {
       if (already) return res.status(200).json(viewFor(req, already));
     }
 
-    const { id: _ignoredId, ...body } = req.body;
+    const { id: typedIdRaw, ...body } = req.body;
     if (clientRef) body.clientRef = clientRef;
+    const typedId = typeof typedIdRaw === "string" ? typedIdRaw.trim() : "";
+    if (typedId) {
+      if (typedId.includes("/"))
+        return res.status(400).json({ error: 'Order ID can\'t contain "/". Use "-" instead.' });
+      if (await Order.findOne({ id: typedId }))
+        return res.status(409).json({ error: `Order ID ${typedId} already exists` });
+      const sameNum = await sameNumberOrder(typedId, null);
+      if (sameNum) return res.status(409).json({ error: `Order ${sameNum.id} already has that number` });
+    }
     restoreHidden(body, { items: [] }, req.user.role); // a role without a field can't set it
     const le = mergeLocalExpenses(body, { localExpenses: [] }, req.user);
     if (le.error) return res.status(le.status || 400).json({ error: le.error });
@@ -151,7 +162,7 @@ router.post("/", auth, async (req, res) => {
     // same moment), take the next one; the counter never goes back, so this ends.
     let order;
     for (let attempt = 0; ; attempt++) {
-      const id = await takeOrderId(body.channel);
+      const id = typedId || await takeOrderId(body.channel);
       const items = Array.isArray(body.items)
         ? body.items.map((it, idx) => ({ ...it, id: `i_${id}_${idx}` }))
         : body.items;
@@ -162,6 +173,7 @@ router.post("/", auth, async (req, res) => {
       } catch (saveErr) {
         const dupId = saveErr && saveErr.code === 11000 &&
           (saveErr.keyPattern ? "id" in saveErr.keyPattern : /index: id_1 /.test(String(saveErr.message)));
+        if (dupId && typedId) return res.status(409).json({ error: `Order ID ${typedId} already exists` });
         if (dupId && attempt < 5) continue;
         throw saveErr;
       }
@@ -185,7 +197,7 @@ router.post("/", auth, async (req, res) => {
   }
 });
 
-// PUT /api/orders/:id — full order update (handles id rename, records edit log)
+// PUT /api/orders/:id — full order update (the ID itself can never change; records edit log)
 //
 // IMPORTANT MONGOOSE GOTCHA — read before touching this route again:
 // Plain `Object.assign(order, updateData)` followed by `order.save()` does NOT
@@ -203,19 +215,11 @@ router.put("/:id", auth, async (req, res) => {
     const { id: newId, editLogEntry, ...rest } = req.body;
     const updateData = { ...rest, updatedAt: new Date() };
 
-    if (newId && newId !== req.params.id) {
-      // A NEW ID can't contain "/" (it breaks the order's URL). An old ID that already has one
-      // keeps working: the frontend encodes it, and saving without renaming is still allowed.
-      if (String(newId).includes("/"))
-        return res.status(400).json({ error: 'Order ID can\'t contain "/". Use "-" instead.' });
-      const conflict = await Order.findOne({ id: newId });
-      if (conflict) return res.status(409).json({ error: `Order ID ${newId} already exists` });
-      // Same number written differently ("BL-951" when BL-0951 exists) would be a second order with
-      // that number: refused too. The order's own current ID doesn't count.
-      const sameNum = await sameNumberOrder(newId, req.params.id);
-      if (sameNum) return res.status(409).json({ error: `Order ${sameNum.id} already has that number` });
-      updateData.id = newId;
-    }
+    // IRON-CLAD RULE (Sanskar, Dec 15 2026): an order's ID never changes once the order is saved, for
+    // anyone. The ID can only be chosen on the New Order form (POST above). Saving with the same ID
+    // (or none) is fine, so every old order, including old IDs with "/", still saves.
+    if (newId && newId !== req.params.id)
+      return res.status(403).json({ error: "An order's ID can't be changed after the order is created." });
 
     // Retry up to 3 times on version conflicts — these happen when two saves
     // fire in rapid succession (e.g. image preview save followed immediately
