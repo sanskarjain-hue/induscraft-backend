@@ -13,6 +13,11 @@ const userSchema = new mongoose.Schema({
   // Sales only: the store channels this person works in (e.g. ["Bangalore"]). They can see and
   // edit only orders from these channels. Ignored for every other role. Empty = sees nothing.
   stores: { type: [String], default: [] },
+  // Store manager: the store channels this person looks after (any role). Their Home shows a
+  // "My stores" panel with each store's critical items and today's report. For a sales user these
+  // stores are also added to the stores they may open (see utils/access.js getStores). Users saved
+  // before this field existed have none and see no panel.
+  manages: { type: [String], default: [] },
   createdAt: { type: Date, default: Date.now },
 });
 
