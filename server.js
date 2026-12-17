@@ -32,6 +32,7 @@ app.use("/api/customers", require("./routes/customers"));
 app.use("/api/settings", require("./routes/settings"));
 app.use("/api/quotes", require("./routes/quotes"));
 app.use("/api/reports", require("./routes/reports"));
+app.use("/api/stores", require("./routes/stores"));
 
 // ── TEMP: migrate deal stages ─────────────────────────────
 app.get("/api/migrate-deal-stages", async (req, res) => {
@@ -82,6 +83,10 @@ mongoose
     require("./utils/dealNumber").backfillDealNumbers()
       .then(r => { if (r.numbered || r.skipped) console.log(`[deal-numbers] numbered ${r.numbered} lead(s); ${r.skipped} have no store and stay unnumbered`); })
       .catch(err => console.error("[deal-numbers] backfill failed:", err.message))
+      // First store-manager assignment (once; see utils/storeManagers.js). Never blocks the start.
+      .then(() => require("./utils/storeManagers").defaultManagers()
+        .then(r => { if (!r.skipped) console.log(`[store-managers] set ${r.set.length}: ${r.set.join("; ") || "none matched"}`); })
+        .catch(err => console.error("[store-managers] default failed:", err.message)))
       .finally(() => app.listen(PORT, () => console.log(`Server running on port ${PORT}`)));
   })
   .catch((err) => {
