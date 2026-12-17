@@ -4,6 +4,7 @@ const auth = require("../middleware/auth");
 const Order = require("../models/Order");
 const Deal = require("../models/Deal");
 const User = require("../models/User");
+const Visit = require("../models/Visit");
 const { STORE_CHANNELS, getStores } = require("../utils/access");
 
 // ── DAILY REPORT ────────────────────────────────────────────
@@ -14,6 +15,8 @@ const { STORE_CHANNELS, getStores } = require("../utils/access");
 //   payments  - every payment logged today (by when it was entered, loggedAt), on any order of the
 //               channel, old or new, archived included
 //   orders    - orders created today, archived included
+//   walkIns   - showroom walk-ins logged today (by visit time): how many, how many left a phone
+//               number, and how many are in Leads (added to the pipeline). Only showroom channels.
 //
 // Who can ask for what:
 //   admin, accountant - any channel, or "all"
@@ -136,6 +139,20 @@ router.get("/daily", auth, async (req, res) => {
     }
     payments.sort((a, b) => new Date(a.loggedAt) - new Date(b.loggedAt));
 
+    // ── Walk-ins ──
+    const visitRows = await Visit.find({ visitedAt: { $gte: day.start, $lt: day.end } })
+      .select("channel customerPhone dealId visitedAt").lean();
+    const walk = { count: 0, withPhone: 0, toLeads: 0, byChannel: [] };
+    const byCh = new Map();
+    for (const v of visitRows) {
+      if (!inDay(v.visitedAt, day) || !channels.includes(v.channel)) continue;
+      const row = byCh.get(v.channel) || { channel: v.channel, count: 0, withPhone: 0, toLeads: 0 };
+      const phone = String(v.customerPhone || "").replace(/\D/g, "").length >= 6;
+      for (const r of [walk, row]) { r.count++; if (phone) r.withPhone++; if (v.dealId) r.toLeads++; }
+      byCh.set(v.channel, row);
+    }
+    walk.byChannel = channels.filter(c => byCh.has(c)).map(c => byCh.get(c));
+
     res.json({
       date: day.date,
       generatedAt: new Date(),
@@ -145,6 +162,7 @@ router.get("/daily", auth, async (req, res) => {
       enquiries: { count: enquiries.length, list: enquiries },
       payments: { count: payments.length, total: payments.reduce((s, p) => s + p.amount, 0), list: payments },
       orders: { count: orders.length, total: orders.reduce((s, o) => s + o.value, 0), list: orders },
+      walkIns: walk,
     });
   } catch (err) {
     res.status(500).json({ error: err.message });

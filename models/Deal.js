@@ -29,6 +29,15 @@ const dealSchema = new mongoose.Schema({
   // field existed have none, and the app falls back to lastContacted + 3 days for them.
   nextFollowUp: String,
   lostReason: String,
+  // When the deal was marked Lost (set by the routes that close a deal). Deals lost before this field
+  // existed have none: utils/nudges.js falls back to the "Marked lost" log entry, else updatedAt.
+  lostAt: Date,
+  // Lost-lead reminders (utils/nudges.js): step = how many of the 30 / 60 day reminders were handled,
+  // dismissed = "Not interested", no more reminders. Absent on older deals = nothing handled yet.
+  revival: {
+    step: { type: Number, default: undefined },
+    dismissed: { type: Boolean, default: undefined },
+  },
   linkedOrderId: String,
   // Where the lead came from, e.g. "Walk-in", "Shopify", "WhatsApp", "Instagram". Optional:
   // deals created before this field existed simply have none.

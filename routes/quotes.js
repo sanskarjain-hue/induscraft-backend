@@ -227,12 +227,31 @@ router.put("/:id", auth, async (req, res) => {
     const before = quote.total;
     const beforeStatus = quote.status;
     applyBody(quote, req.body);
+    if (quote.status === "Sent" && beforeStatus !== "Sent") quote.sentAt = new Date(); // starts the follow-up clock
     await quote.save();
     const changes = [];
     if (quote.total !== before) changes.push(`total ${inr(before)} → ${inr(quote.total)}`);
     if (quote.status !== beforeStatus) changes.push(`marked ${quote.status}`);
     await touchDeal(deal, quote, changes.length ? `Quote ${quote.number} updated: ${changes.join(", ")}` : "", req.user);
     res.json(quote);
+  } catch (err) { send(res, err); }
+});
+
+// POST /api/quotes/:id/followed-up — "Followed up" on a quote reminder (Leads > Today > Needs action).
+// Resets the quote's no-reply clock and clears its "expiring" reminder; noted in the lead's log.
+router.post("/:id/followed-up", auth, async (req, res) => {
+  try {
+    requireRole(req);
+    const { quote, deal } = await quoteFor(req, req.params.id);
+    if (quote.status !== "Sent" || quote.orderId) throw httpError(409, `Quote ${quote.number} is ${quote.orderId ? "already an order" : quote.status}`);
+    await Quote.updateOne({ _id: quote._id }, { $set: { followUpAt: new Date() } });
+    if (deal) {
+      await Deal.updateOne({ _id: deal._id }, {
+        $set: { lastContacted: istToday(), updatedAt: new Date() },
+        $push: { logs: { text: `Followed up on quote ${quote.number}`, author: req.user.name, createdAt: new Date() } },
+      });
+    }
+    res.json({ ok: true });
   } catch (err) { send(res, err); }
 });
 

@@ -46,6 +46,10 @@ const quoteSchema = new mongoose.Schema({
   notes: { type: String, default: "" },
   status: { type: String, enum: ["Draft", "Sent", "Accepted", "Lost"], default: "Draft" },
   orderId: { type: String, default: "" },   // set when converted into an order
+  // Follow-up reminders (utils/nudges.js). sentAt: when it was last marked Sent (older quotes have
+  // none; updatedAt is used instead). followUpAt: last "Followed up" tap on a reminder.
+  sentAt: Date,
+  followUpAt: Date,
   subtotal: { type: Number, default: 0 },
   discount: { type: Number, default: 0 },
   total: { type: Number, default: 0 },
