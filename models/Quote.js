@@ -1,7 +1,8 @@
 const mongoose = require("mongoose");
 
-// A quotation built from a lead (Deal) in the sales pipeline. Every quote belongs to one deal;
-// a deal can have several (e.g. a revised quote after negotiation).
+// A quotation. It can be made from a lead (Deal) in the sales pipeline — a deal can have several
+// (e.g. a revised quote after negotiation) — or on its own from the Quotes page, with no lead
+// (dealId null). Quotes saved before Dec 2026 all have a lead.
 // Amounts: see utils/quoteMath.js. subtotal / discount / total are recomputed by the server on
 // every save, never taken from the client.
 
@@ -25,7 +26,7 @@ const quoteItemSchema = new mongoose.Schema({
 
 const quoteSchema = new mongoose.Schema({
   number: { type: String, required: true, unique: true }, // QT-0001
-  dealId: { type: mongoose.Schema.Types.ObjectId, ref: "Deal", required: true, index: true },
+  dealId: { type: mongoose.Schema.Types.ObjectId, ref: "Deal", default: null, index: true },
   salesperson: String,
   channel: String,
   customer: {
