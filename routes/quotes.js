@@ -7,10 +7,13 @@ const Order = require("../models/Order");
 const Setting = require("../models/Setting");
 const { quoteTotals, round2 } = require("../utils/quoteMath");
 const { companyFor } = require("./settings");
+const { getStores, canTouchChannel } = require("../utils/access");
 
-// Quotations live inside the sales pipeline: every quote belongs to one lead (Deal).
-// Who can see / change a quote = who can see / change its lead:
-//   admin -> every quote; sales -> quotes on leads where they are the salesperson; others -> none.
+// Quotations: made from a lead (Deal) in the sales pipeline, or on their own from the Quotes page.
+// Who can see / change a quote:
+//   on a lead    -> who can see / change its lead (admin, or the lead's salesperson)
+//   without lead -> admin, or the salesperson named on the quote
+//   QC / accountant -> none.
 
 const CHANNELS = ["Bangalore", "Pune", "Jodhpur", "Website", "Wholesale"];
 const EDITABLE_STATUS = ["Draft", "Sent", "Lost"]; // "Accepted" is only set by converting to an order
@@ -52,6 +55,11 @@ async function quoteFor(req, id) {
   if (!/^[a-f0-9]{24}$/i.test(String(id))) throw httpError(404, "Quote not found");
   const quote = await Quote.findById(id);
   if (!quote) throw httpError(404, "Quote not found");
+  // A quote made without a lead belongs to the salesperson named on it.
+  if (!quote.dealId) {
+    if (req.user.role === "admin" || sameName(quote.salesperson, req.user.name)) return { quote, deal: null };
+    throw httpError(403, "Not authorized");
+  }
   const deal = await Deal.findById(quote.dealId);
   // A quote whose lead was deleted stays visible to admin only.
   if (!deal) { if (req.user.role !== "admin") throw httpError(403, "Not authorized"); return { quote, deal: null }; }
@@ -170,19 +178,33 @@ router.get("/:id", auth, async (req, res) => {
   } catch (err) { send(res, err); }
 });
 
-// POST /api/quotes  { dealId, ...quote fields } — customer, store and salesperson default to the lead's
+// POST /api/quotes  { dealId?, ...quote fields }
+//   with dealId    -> customer, store and salesperson default to the lead's (as before)
+//   without dealId -> a quote on its own: store is required; salesperson = the sales user,
+//                     or for an admin the name sent in body.salesperson (else the admin's own)
 router.post("/", auth, async (req, res) => {
   try {
     requireRole(req);
     const body = req.body || {};
-    const deal = await dealFor(req, body.dealId);
-    const channel = CHANNELS.includes(body.channel) ? body.channel : CHANNELS.includes(deal.channel) ? deal.channel : "Jodhpur";
+    const deal = body.dealId ? await dealFor(req, body.dealId) : null;
+    let channel, salesperson;
+    if (deal) {
+      channel = CHANNELS.includes(body.channel) ? body.channel : CHANNELS.includes(deal.channel) ? deal.channel : "Jodhpur";
+      salesperson = deal.salesperson;
+    } else {
+      if (!CHANNELS.includes(body.channel)) throw httpError(400, "Pick a store for this quote");
+      channel = body.channel;
+      if (!canTouchChannel(await getStores(req), channel)) throw httpError(403, "You aren't set up for this store");
+      salesperson = req.user.role === "admin" ? (str(body.salesperson, 100) || req.user.name) : req.user.name;
+    }
     const c = await companyFor(channel); // this store's default terms and validity
     const quote = new Quote({
-      dealId: deal._id,
-      salesperson: deal.salesperson,
+      dealId: deal ? deal._id : null,
+      salesperson,
       channel,
-      customer: { name: deal.customerName || "", phone: deal.customerPhone || "", email: deal.customerEmail || "", address: "" },
+      customer: deal
+        ? { name: deal.customerName || "", phone: deal.customerPhone || "", email: deal.customerEmail || "", address: "" }
+        : { name: "", phone: "", email: "", address: "" },
       date: istToday(),
       validDays: Number.isFinite(Number(c.validDays)) && c.validDays !== "" ? Number(c.validDays) : 15,
       terms: typeof c.terms === "string" ? c.terms : "",
@@ -205,6 +227,7 @@ router.put("/:id", auth, async (req, res) => {
     const before = quote.total;
     const beforeStatus = quote.status;
     applyBody(quote, req.body);
+    if (quote.status === "Sent" && beforeStatus !== "Sent") quote.sentAt = new Date(); // starts the follow-up clock
     await quote.save();
     const changes = [];
     if (quote.total !== before) changes.push(`total ${inr(before)} → ${inr(quote.total)}`);
@@ -214,16 +237,34 @@ router.put("/:id", auth, async (req, res) => {
   } catch (err) { send(res, err); }
 });
 
-// POST /api/quotes/:id/duplicate — a fresh Draft copy on the same lead
+// POST /api/quotes/:id/followed-up — "Followed up" on a quote reminder (Leads > Today > Needs action).
+// Resets the quote's no-reply clock and clears its "expiring" reminder; noted in the lead's log.
+router.post("/:id/followed-up", auth, async (req, res) => {
+  try {
+    requireRole(req);
+    const { quote, deal } = await quoteFor(req, req.params.id);
+    if (quote.status !== "Sent" || quote.orderId) throw httpError(409, `Quote ${quote.number} is ${quote.orderId ? "already an order" : quote.status}`);
+    await Quote.updateOne({ _id: quote._id }, { $set: { followUpAt: new Date() } });
+    if (deal) {
+      await Deal.updateOne({ _id: deal._id }, {
+        $set: { lastContacted: istToday(), updatedAt: new Date() },
+        $push: { logs: { text: `Followed up on quote ${quote.number}`, author: req.user.name, createdAt: new Date() } },
+      });
+    }
+    res.json({ ok: true });
+  } catch (err) { send(res, err); }
+});
+
+// POST /api/quotes/:id/duplicate — a fresh Draft copy (on the same lead, if it has one)
 router.post("/:id/duplicate", auth, async (req, res) => {
   try {
     requireRole(req);
     const { quote: src, deal } = await quoteFor(req, req.params.id);
-    if (!deal) throw httpError(409, "This quote's lead was deleted, so it can't be copied");
+    if (src.dealId && !deal) throw httpError(409, "This quote's lead was deleted, so it can't be copied");
     const plain = src.toObject();
     const copy = new Quote({
-      dealId: plain.dealId,
-      salesperson: deal.salesperson,
+      dealId: plain.dealId || null,
+      salesperson: deal ? deal.salesperson : plain.salesperson,
       channel: plain.channel,
       customer: plain.customer,
       date: istToday(),
@@ -271,7 +312,7 @@ router.post("/:id/accept", auth, async (req, res) => {
   } catch (err) { send(res, err); }
 });
 
-// DELETE /api/quotes/:id — admin, or the lead's salesperson for a quote not yet converted
+// DELETE /api/quotes/:id — admin, or the quote's salesperson for a quote not yet converted
 router.delete("/:id", auth, async (req, res) => {
   try {
     requireRole(req);

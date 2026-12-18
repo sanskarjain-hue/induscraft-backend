@@ -4,10 +4,11 @@
  * Who may see what on an order.
  *
  *  - Rows:    a "sales" user sees only orders from the store channels listed on their user record
- *             (User.stores). Admin, QC and accountant see every order.
+ *             (User.stores, plus any store they manage, User.manages). Admin, QC and accountant
+ *             see every order.
  *  - Columns: money fields are removed from what the server sends, not just hidden on screen.
- *               sales -> vendor cost (item vendorCost, order costs)
- *               qc    -> every amount (value, advance, payments, costs, item price, item vendorCost)
+ *               sales -> internal costs (item vendorCost and polishCost, order costs)
+ *               qc    -> every amount (value, advance, payments, costs, item price, vendorCost, polishCost)
  *             admin and accountant get everything.
  *  - Local expenses: a sales user receives only the lines they added themselves; QC receives none.
  *
@@ -21,8 +22,8 @@ const STORE_CHANNELS = ["Bangalore", "Pune", "Jodhpur", "Website", "Wholesale"];
 
 // Fields each role must never receive (and must never be able to write).
 const HIDDEN = {
-  sales: { order: ["costs"], item: ["vendorCost"] },
-  qc: { order: ["value", "advance", "payments", "costs", "localExpenses"], item: ["price", "vendorCost"] },
+  sales: { order: ["costs"], item: ["vendorCost", "polishCost"] },
+  qc: { order: ["value", "advance", "payments", "costs", "localExpenses"], item: ["price", "vendorCost", "polishCost"] },
 };
 
 /** null = unrestricted (not a sales user); otherwise the array of channels this user may touch. */
@@ -30,8 +31,11 @@ async function getStores(req) {
   if (req.user.role !== "sales") return null;
   if (req._stores !== undefined) return req._stores;
   // Read from the database on every request so an admin's change applies without a re-login.
-  const u = await User.findById(req.user.id).select("stores").lean();
-  req._stores = Array.isArray(u && u.stores) ? u.stores : [];
+  // A store this person manages counts as one of their stores too.
+  const u = await User.findById(req.user.id).select("stores manages").lean();
+  const own = Array.isArray(u && u.stores) ? u.stores : [];
+  const managed = Array.isArray(u && u.manages) ? u.manages : [];
+  req._stores = [...new Set([...own, ...managed])];
   return req._stores;
 }
 
