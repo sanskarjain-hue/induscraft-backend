@@ -12,7 +12,8 @@ const { OPEN_STAGES, lastActivityDay, todayIst } = require("../utils/staleDeals"
 // GET /api/stores/leads
 //
 // The open leads (New Inquiry, Warm, Cold, Negotiation) of every store the signed-in user manages
-// (User.manages), whoever the salesperson is. The Home "My stores" panel works out from these which
+// (User.manages), whoever the salesperson is. An admin gets every store (available) so they can
+// switch between stores on Home; manages is still their default selection. The Home "My stores" panel works out from these which
 // follow-ups are due or overdue and which high-value leads have gone quiet. Orders don't need a route:
 // the app already has them (a sales user's managed stores are part of their order access).
 //
@@ -27,7 +28,11 @@ router.get("/leads", auth, async (req, res) => {
     if (req.user.role === "qc") return res.status(403).json({ error: "Not available for your role." });
     const me = await User.findById(req.user.id).select("name manages").lean();
     const manages = ((me && me.manages) || []).filter(c => STORE_CHANNELS.includes(c));
-    if (!manages.length) return res.json({ today: todayIst(), manages: [], leads: [] });
+    const isAdmin = req.user.role === "admin";
+    // An admin can look at any store (their own managed ones are just the default); everyone else
+    // only the stores they manage.
+    const available = isAdmin ? STORE_CHANNELS : manages;
+    if (!available.length) return res.json({ today: todayIst(), manages: [], available: [], leads: [] });
 
     const rows = await Deal.find({ stage: { $in: withLegacy(OPEN_STAGES) } })
       .select("number customerName customerPhone channel salesperson stage estimatedValue nextFollowUp lastContacted logs createdAt updatedAt")
@@ -42,7 +47,7 @@ router.get("/leads", auth, async (req, res) => {
       }
     }
     const storeOf = d => d.channel || sole.get(String(d.salesperson || "").trim().toLowerCase()) || "";
-    const mine = rows.map(d => ({ d, store: storeOf(d) })).filter(x => manages.includes(x.store));
+    const mine = rows.map(d => ({ d, store: storeOf(d) })).filter(x => available.includes(x.store));
 
     const quotes = mine.length
       ? await Quote.find({ dealId: { $in: mine.map(x => x.d._id) } }).select("dealId createdAt updatedAt").lean()
@@ -50,7 +55,6 @@ router.get("/leads", auth, async (req, res) => {
     const byDeal = {};
     for (const q of quotes) (byDeal[String(q.dealId)] = byDeal[String(q.dealId)] || []).push(q);
 
-    const isAdmin = req.user.role === "admin";
     const myName = String((me && me.name) || "").trim().toLowerCase();
     const leads = mine.map(({ d, store }) => ({
       _id: d._id,
@@ -68,7 +72,7 @@ router.get("/leads", auth, async (req, res) => {
       canOpen: isAdmin || String(d.salesperson || "").trim().toLowerCase() === myName,
     }));
 
-    res.json({ today: todayIst(), manages, leads });
+    res.json({ today: todayIst(), manages, available, leads });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
