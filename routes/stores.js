@@ -20,12 +20,12 @@ const { OPEN_STAGES, lastActivityDay, todayIst } = require("../utils/staleDeals"
 // A lead saved without a store counts under its salesperson's store when that person has exactly
 // one store, as in the daily report. Old stage names are read as the new ones (dealStages.js).
 //
-// Who can call it: anyone who manages at least one store. QC never sees amounts, so QC is refused.
+// Who can call it: anyone who manages at least one store. QC and operations never see amounts, so they are refused.
 // canOpen tells the app whether this user can open the lead in Leads (admin: all; others: their own).
 
 router.get("/leads", auth, async (req, res) => {
   try {
-    if (req.user.role === "qc") return res.status(403).json({ error: "Not available for your role." });
+    if (["qc", "operations"].includes(req.user.role)) return res.status(403).json({ error: "Not available for your role." });
     const me = await User.findById(req.user.id).select("name manages").lean();
     const manages = ((me && me.manages) || []).filter(c => STORE_CHANNELS.includes(c));
     const isAdmin = req.user.role === "admin";

@@ -7,7 +7,8 @@ const userSchema = new mongoose.Schema({
   initials: { type: String, required: true },
   role: {
     type: String,
-    enum: ["admin", "sales", "qc", "accountant"],
+    // operations: runs the vendor side (Vendors pages, vendor assignment and dates). Sees no amounts.
+    enum: ["admin", "sales", "qc", "accountant", "operations"],
     required: true,
   },
   // Sales only: the store channels this person works in (e.g. ["Bangalore"]). They can see and

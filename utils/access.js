@@ -9,8 +9,9 @@
  *  - Columns: money fields are removed from what the server sends, not just hidden on screen.
  *               sales -> internal costs (item vendorCost and polishCost, order costs)
  *               qc    -> every amount (value, advance, payments, costs, item price, vendorCost, polishCost)
+ *               operations -> the same amounts as qc (they run the vendor side, without costs)
  *             admin and accountant get everything.
- *  - Local expenses: a sales user receives only the lines they added themselves; QC receives none.
+ *  - Local expenses: a sales user receives only the lines they added themselves; QC and operations receive none.
  *
  * Because the client saves an order by sending the whole thing back (PUT /orders/:id), a role that
  * never received a field must not be able to erase or overwrite it by saving. restoreHidden() puts
@@ -24,6 +25,7 @@ const STORE_CHANNELS = ["Bangalore", "Pune", "Jodhpur", "Website", "Wholesale"];
 const HIDDEN = {
   sales: { order: ["costs"], item: ["vendorCost", "polishCost"] },
   qc: { order: ["value", "advance", "payments", "costs", "localExpenses"], item: ["price", "vendorCost", "polishCost"] },
+  operations: { order: ["value", "advance", "payments", "costs", "localExpenses"], item: ["price", "vendorCost", "polishCost"] },
 };
 
 /** null = unrestricted (not a sales user); otherwise the array of channels this user may touch. */
@@ -71,6 +73,9 @@ function viewFor(req, order) {
  * Save guard. For a role with hidden fields: drop any hidden order-level field from the incoming
  * update, and put back each item's stored hidden values (matched by _id, then id). An item with no
  * stored match is new, so it simply gets no value for the hidden field (schema default).
+ *
+ * Operations can move an item to another vendor without seeing costs. The stored vendor cost was the
+ * old vendor's price, so it is cleared then (as it is when an admin presses Change), not carried over.
  */
 function restoreHidden(updateData, storedOrder, role) {
   const h = HIDDEN[role];
@@ -81,14 +86,17 @@ function restoreHidden(updateData, storedOrder, role) {
   for (const it of storedOrder.items || []) {
     const kept = {};
     for (const k of h.item) if (it[k] !== undefined) kept[k] = it[k];
-    byKey.set("_" + String(it._id), kept);
-    if (it.id) byKey.set("i" + it.id, kept);
+    const entry = { kept, vendorId: it.vendorId ? String(it.vendorId) : "" };
+    byKey.set("_" + String(it._id), entry);
+    if (it.id) byKey.set("i" + it.id, entry);
   }
   for (const it of updateData.items) {
     if (!it || typeof it !== "object") continue;
     for (const k of h.item) delete it[k];
-    const kept = byKey.get("_" + String(it._id)) || (it.id && byKey.get("i" + it.id));
-    if (kept) Object.assign(it, kept);
+    const entry = byKey.get("_" + String(it._id)) || (it.id && byKey.get("i" + it.id));
+    if (!entry) continue;
+    Object.assign(it, entry.kept);
+    if (role === "operations" && it.vendorId !== undefined && entry.vendorId && String(it.vendorId || "") !== entry.vendorId) it.vendorCost = 0;
   }
 }
 

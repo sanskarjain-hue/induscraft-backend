@@ -6,6 +6,9 @@ const flagSchema = new mongoose.Schema({
   stage: String,
   date: String,
   photos: [String],
+  // Added Dec 2026 with the vendor pages; flags saved before that don't have them.
+  by: String,
+  vendorId: String, // who had the item when the problem was logged (the item may move to another vendor)
 });
 
 const photoSchema = new mongoose.Schema({
@@ -59,6 +62,9 @@ const itemSchema = new mongoose.Schema({
   // type may fill it in later.
   polishCost: { type: Number, default: 0 },
   committedDate: String,
+  // Every time the vendor's promised date is moved: what it was, what it became, who and when.
+  // Items saved before this existed have none.
+  dateMoves: [{ _id: false, from: String, to: String, by: String, at: Date }],
   actualDate: String,
   stageIndex: { type: Number, default: 0 },
   stageHistory: [{ stageIndex: Number, enteredAt: { type: Date, default: Date.now } }],

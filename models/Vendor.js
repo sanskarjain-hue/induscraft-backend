@@ -9,6 +9,7 @@ const vendorSchema = new mongoose.Schema({
   location: { type: String, default: "Jodhpur" },
   email: String,
   notes: String,
+  makes: String, // What they make, e.g. "Beds, dining tables". Vendors saved before this have none.
   createdAt: { type: Date, default: Date.now },
 });
 
