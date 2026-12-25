@@ -258,8 +258,8 @@ router.put("/:id", auth, async (req, res) => {
         // are kept exactly as stored; changing or deleting one goes through the editor-only routes below.
         const pay = mergePayments(updateData, order, req.user);
         if (pay.error) return res.status(pay.status || 400).json({ error: pay.error });
-        // DUES GUARD: with an amount due, no item can be delivered to the customer and the order can't
-        // be archived. Cancelling (which needs a reason) is the only way to put such an order away.
+        // DUES GUARD: with an amount due, the order's last item can't be delivered to the customer and
+        // the order can't be archived. Cancelling (which needs a reason) is the only way to put such an order away.
         const deliver = guardDelivery(updateData, order, req.user);
         if (deliver.error) return res.status(deliver.status).json({ error: deliver.error });
         const arch = guardArchive(updateData, order, req.user);
@@ -381,8 +381,8 @@ router.patch("/:id/item/:itemId/stage", auth, async (req, res) => {
     if (stageIndex !== undefined) {
       const held = holdError(item, item.stageIndex || 0, stageIndex);
       if (held) return res.status(held.status).json({ error: held.error });
-      const unpaid = deliveryBlock(order, item.stageIndex, stageIndex, req.user.role);
-      if (unpaid) return res.status(unpaid.status).json({ error: unpaid.error });
+      const unpaid = deliveryBlock(order, order.items.indexOf(item), stageIndex, req.user.role);
+      if (unpaid.error) return res.status(unpaid.status).json({ error: unpaid.error });
       item.stageIndex = stageIndex;
       if (!item.stageHistory) item.stageHistory = [];
       item.stageHistory.push({ stageIndex, enteredAt: new Date() });
