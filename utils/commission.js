@@ -10,6 +10,7 @@
 //  - Ex-GST sales = GST-inclusive value x gstFactor (0.82, as in the commission sheet).
 //  - Only the configured channels earn commission (showrooms + Website; not Wholesale/B2B).
 //  - An archived order that was never fully delivered does not count (treated as cancelled).
+//  - An order cancelled with "Cancel order" never counts, delivered or not.
 //  - "Earned" = commission on fully delivered orders. "Pending" = the rest. Paying it out
 //    is a separate step (after the month closes) and is not handled here.
 
@@ -101,6 +102,7 @@ function countsForCommission(order, cfg) {
   if (!order || !order.salesperson || !normName(order.salesperson)) return false;
   if (!cfg.channels.includes(order.channel)) return false;
   if (!(Number(order.value) > 0)) return false;
+  if (order.cancelled) return false;
   if (order.status === "archived" && !isDelivered(order)) return false;
   return true;
 }

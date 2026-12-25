@@ -32,7 +32,7 @@ async function loadMonth(month) {
   const orders = await Order.find({
     channel: { $in: cfg.channels },
     $or: [{ date: { $regex: `^${month}` } }, { createdAt: { $gte: lo, $lt: hi } }],
-  }).select("id channel date createdAt salesperson value status customer.name items.stageIndex").lean();
+  }).select("id channel date createdAt salesperson value status cancelled customer.name items.stageIndex").lean();
   const users = await User.find({ role: { $in: ["admin", "sales"] } }).select("name").lean();
   const computed = C.computeMonth(orders, month, cfg, users.map(u => u.name));
   const payouts = await Payout.find({ month, voided: { $ne: true } });
