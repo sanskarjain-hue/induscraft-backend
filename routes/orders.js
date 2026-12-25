@@ -5,6 +5,7 @@ const Order = require("../models/Order");
 const cloudinary = require("cloudinary").v2;
 const { STRIP_PROJECTION, stripEnabled, restorePhotoData, clientView } = require("../utils/photoData");
 const { getStores, channelFilter, canTouchChannel, viewFor, restoreHidden, mergeLocalExpenses } = require("../utils/access");
+const { guardProblems, holdError } = require("../utils/problems");
 const { takeOrderId, previewOrderId, sameNumberOrder } = require("../utils/orderNumber");
 const { isPaymentEditor, sumPayments, describePayment, cleanPaymentFields, findPayment, mergePayments, inr } = require("../utils/payments");
 
@@ -68,6 +69,7 @@ function collectPublicIds(order) {
     collectFrom(item.rawPhotos);
     collectFrom(item.finishingPhotos);
     collectFrom(item.qcPhotos);
+    for (const f of item.flags || []) collectFrom(f.photoFiles);
   }
   return ids;
 }
@@ -240,6 +242,9 @@ router.put("/:id", auth, async (req, res) => {
           return res.status(403).json({ error: "You can't move an order to another store." });
         }
         restoreHidden(updateData, order, req.user.role);
+        // PROBLEMS GUARD: an item with an open problem can't move on, and a problem can't be lost.
+        const held = guardProblems(updateData, order, req.user);
+        if (held.error) return res.status(held.status).json({ error: held.error });
         // LOCAL EXPENSES GUARD: a sales user only changes their own lines; others' lines are kept.
         // Runs on a fresh copy each attempt (updateData is re-merged against the re-fetched order).
         const le = mergeLocalExpenses(updateData, order, req.user);
@@ -363,6 +368,8 @@ router.patch("/:id/item/:itemId/stage", auth, async (req, res) => {
     if (!item) return res.status(404).json({ error: "Item not found" });
 
     if (stageIndex !== undefined) {
+      const held = holdError(item, item.stageIndex || 0, stageIndex);
+      if (held) return res.status(held.status).json({ error: held.error });
       item.stageIndex = stageIndex;
       if (!item.stageHistory) item.stageHistory = [];
       item.stageHistory.push({ stageIndex, enteredAt: new Date() });

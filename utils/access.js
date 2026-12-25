@@ -10,6 +10,7 @@
  *               sales -> internal costs (item vendorCost and polishCost, order costs)
  *               qc    -> every amount (value, advance, payments, costs, item price, vendorCost, polishCost)
  *               operations -> the same amounts as qc (they run the vendor side, without costs)
+ *             None of these three receive the repair cost or deduction on a problem (flag.amount).
  *             admin and accountant get everything.
  *  - Local expenses: a sales user receives only the lines they added themselves; QC and operations receive none.
  *
@@ -55,6 +56,7 @@ function redactOrder(obj, role, userId) {
   if (!h || !obj) return obj;
   for (const k of h.order) delete obj[k];
   if (Array.isArray(obj.items)) for (const it of obj.items) for (const k of h.item) delete it[k];
+  if (Array.isArray(obj.items)) for (const it of obj.items) for (const f of it.flags || []) delete f.amount; // repair cost or deduction
   if (role === "sales") {
     obj.localExpenses = (obj.localExpenses || []).filter(e => e && String(e.addedBy) === String(userId));
   }

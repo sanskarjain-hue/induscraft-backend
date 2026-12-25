@@ -10,6 +10,9 @@ const vendorSchema = new mongoose.Schema({
   email: String,
   notes: String,
   makes: String, // What they make, e.g. "Beds, dining tables". Vendors saved before this have none.
+  // Language of the WhatsApp messages to this vendor: hi (Hindi script), hl (Hindi in English letters)
+  // or en. Vendors saved before this have none and get Hindi script.
+  lang: { type: String, enum: ["", "hi", "hl", "en"] },
   createdAt: { type: Date, default: Date.now },
 });
 

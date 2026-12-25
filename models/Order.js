@@ -1,22 +1,35 @@
 const mongoose = require("mongoose");
 
-const flagSchema = new mongoose.Schema({
-  type: String,
-  desc: String,
-  stage: String,
-  date: String,
-  photos: [String],
-  // Added Dec 2026 with the vendor pages; flags saved before that don't have them.
-  by: String,
-  vendorId: String, // who had the item when the problem was logged (the item may move to another vendor)
-});
-
 const photoSchema = new mongoose.Schema({
   name: String,
   type: String,
   url: String,
   data: String, // base64 for locally uploaded
   publicId: String,
+});
+
+// A problem with an item, e.g. found at the vendor's or at QC.
+const flagSchema = new mongoose.Schema({
+  type: String,
+  desc: String,
+  stage: String,
+  date: String,
+  photos: [String],
+  // Everything below was added in Dec 2026; problems saved before that don't have it. A problem
+  // without a status is a record only and never holds the item (see utils/problems.js).
+  id: String, // made by the app, so a problem can be found again before the server has saved it
+  by: String,
+  vendorId: String, // who had the item when the problem was logged (the item may move to another vendor)
+  photoFiles: [photoSchema],
+  status: { type: String, enum: ["open", "fixed", "accepted", "allowed"] },
+  action: { type: String, enum: ["repair", "remake", "own", "accept"] }, // vendor repairs, vendor makes again, we repair, keep as it is
+  fixBy: String, // date the vendor promised for the fix
+  readyAt: Date, // the vendor says the fix is done; still to be checked
+  amount: Number, // our repair cost, or the deduction. Admin and accountant only (utils/access.js)
+  closedAt: Date,
+  closedBy: String,
+  closeNote: String,
+  log: [{ _id: false, text: String, by: String, at: Date }],
 });
 
 const itemSchema = new mongoose.Schema({
@@ -65,6 +78,9 @@ const itemSchema = new mongoose.Schema({
   // Every time the vendor's promised date is moved: what it was, what it became, who and when.
   // Items saved before this existed have none.
   dateMoves: [{ _id: false, from: String, to: String, by: String, at: Date }],
+  // Calls to the vendor about this item, and what they said: ontrack | newdate | noanswer | ready.
+  vendorCalls: [{ _id: false, result: String, note: String, by: String, at: Date }],
+  readyAt: Date, // the vendor says it is ready; it becomes Raw ready once we have checked it
   actualDate: String,
   stageIndex: { type: Number, default: 0 },
   stageHistory: [{ stageIndex: Number, enteredAt: { type: Date, default: Date.now } }],

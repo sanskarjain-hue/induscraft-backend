@@ -5,10 +5,11 @@ const Vendor = require("../models/Vendor");
 
 // Admin and operations keep the vendor list. Only these fields can be written.
 const canEdit = req => ["admin", "operations"].includes(req.user.role);
-const FIELDS = ["name", "initials", "color", "phone", "contact", "location", "email", "notes", "makes"];
+const FIELDS = ["name", "initials", "color", "phone", "contact", "location", "email", "notes", "makes", "lang"];
 function pick(body) {
   const out = {};
   for (const k of FIELDS) if (body && body[k] !== undefined) out[k] = body[k] === null ? "" : String(body[k]).trim();
+  if (out.lang !== undefined && !["hi", "hl", "en"].includes(out.lang)) out.lang = "";
   return out;
 }
 
