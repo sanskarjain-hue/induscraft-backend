@@ -143,6 +143,10 @@ const localExpenseSchema = new mongoose.Schema({
   updatedAt: Date,
 });
 
+// Set when an admin cancels an order (status becomes "archived" at the same time). Removed again if
+// the order is restored. Orders that were only archived don't have it. See utils/dues.js.
+const cancelledSchema = new mongoose.Schema({ reason: String, by: String, at: Date }, { _id: false });
+
 const orderSchema = new mongoose.Schema({
   id: { type: String, required: true, unique: true },
   // Random key the New Order form sends with its create request. If the same request arrives twice
@@ -173,6 +177,7 @@ const orderSchema = new mongoose.Schema({
   advance: { type: Number, default: 0 },
   notes: String,
   status: { type: String, enum: ["active", "archived"], default: "active" },
+  cancelled: { type: cancelledSchema, default: undefined },
   deliveryConfirmed: { type: Boolean, default: false },
   costApproved: { type: Boolean, default: false },
   marginOverride: { type: Boolean, default: false },

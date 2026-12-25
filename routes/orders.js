@@ -7,6 +7,7 @@ const { STRIP_PROJECTION, stripEnabled, restorePhotoData, clientView } = require
 const { getStores, channelFilter, canTouchChannel, viewFor, restoreHidden, mergeLocalExpenses } = require("../utils/access");
 const { guardProblems, holdError } = require("../utils/problems");
 const { takeOrderId, previewOrderId, sameNumberOrder } = require("../utils/orderNumber");
+const { guardArchive, guardDelivery, deliveryBlock } = require("../utils/dues");
 const { isPaymentEditor, sumPayments, describePayment, cleanPaymentFields, findPayment, mergePayments, inr } = require("../utils/payments");
 
 // Legacy data fallback: some older items carry values the schema no longer accepts (e.g. qcStatus "")
@@ -160,6 +161,10 @@ router.post("/", auth, async (req, res) => {
     const le = mergeLocalExpenses(body, { localExpenses: [] }, req.user);
     if (le.error) return res.status(le.status || 400).json({ error: le.error });
 
+    delete body.status; delete body.cancelled; // a new order always starts active
+    const deliver = guardDelivery(body, {}, req.user);
+    if (deliver.error) return res.status(deliver.status).json({ error: deliver.error });
+
     // Take the next ID and save. If that ID somehow exists already (an order renamed to it in the
     // same moment), take the next one; the counter never goes back, so this ends.
     let order;
@@ -253,6 +258,12 @@ router.put("/:id", auth, async (req, res) => {
         // are kept exactly as stored; changing or deleting one goes through the editor-only routes below.
         const pay = mergePayments(updateData, order, req.user);
         if (pay.error) return res.status(pay.status || 400).json({ error: pay.error });
+        // DUES GUARD: with an amount due, no item can be delivered to the customer and the order can't
+        // be archived. Cancelling (which needs a reason) is the only way to put such an order away.
+        const deliver = guardDelivery(updateData, order, req.user);
+        if (deliver.error) return res.status(deliver.status).json({ error: deliver.error });
+        const arch = guardArchive(updateData, order, req.user);
+        if (arch.error) return res.status(arch.status).json({ error: arch.error });
         const fixedIncoming = fixLegacyItemValues(updateData.items);
 
         // SAVE GUARD: the client may hold a copy of this order without its embedded photo data
@@ -370,6 +381,8 @@ router.patch("/:id/item/:itemId/stage", auth, async (req, res) => {
     if (stageIndex !== undefined) {
       const held = holdError(item, item.stageIndex || 0, stageIndex);
       if (held) return res.status(held.status).json({ error: held.error });
+      const unpaid = deliveryBlock(order, item.stageIndex, stageIndex, req.user.role);
+      if (unpaid) return res.status(unpaid.status).json({ error: unpaid.error });
       item.stageIndex = stageIndex;
       if (!item.stageHistory) item.stageHistory = [];
       item.stageHistory.push({ stageIndex, enteredAt: new Date() });

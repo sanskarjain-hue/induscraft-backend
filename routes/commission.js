@@ -84,7 +84,7 @@ router.get("/", async (req, res) => {
     const orders = await Order.find({
       channel: { $in: cfg.channels },
       $or: [{ date: { $regex: `^(${prev}|${month})` } }, { createdAt: { $gte: lo, $lt: hi } }],
-    }).select("id channel date createdAt salesperson value status customer.name items.stageIndex").lean();
+    }).select("id channel date createdAt salesperson value status cancelled customer.name items.stageIndex").lean();
 
     const users = await User.find({ role: { $in: ["admin", "sales"] } }).select("name role").lean();
     const names = users.map(u => u.name);

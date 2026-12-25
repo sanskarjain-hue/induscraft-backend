@@ -31,8 +31,8 @@ async function loadConfig() {
 }
 
 // Revenue counts every channel (Wholesale included) and every salesperson, but not an archived
-// order that never reached delivery. Order value includes GST.
-const countsAsRevenue = o => Number(o.value) > 0 && !(o.status === "archived" && !C.isDelivered(o));
+// order that never reached delivery, or a cancelled one. Order value includes GST.
+const countsAsRevenue = o => Number(o.value) > 0 && !o.cancelled && !(o.status === "archived" && !C.isDelivered(o));
 
 function revenueFor(orders, month) {
   const mine = orders.filter(o => C.orderMonth(o) === month && countsAsRevenue(o));
@@ -78,7 +78,7 @@ async function build(month, now) {
   const hi = new Date(C.monthBounds(month).end.getTime() + 86400000);
   const orders = await Order.find({
     $or: [{ date: { $regex: `^(${prev}|${month})` } }, { createdAt: { $gte: lo, $lt: hi } }],
-  }).select("id channel date createdAt salesperson value status customer.name items.stageIndex").lean();
+  }).select("id channel date createdAt salesperson value status cancelled customer.name items.stageIndex").lean();
 
   const b = C.monthBounds(month);
   const inMonth = (d, field) => { const t = d[field] ? new Date(d[field]) : null; return !!t && t >= b.start && t < b.end; };
