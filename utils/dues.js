@@ -3,7 +3,8 @@
  *
  * What an order with an amount due can't do (Sanskar, Dec 25 2026). Holds for every login.
  *
- *  - IRON-CLAD: nothing is marked "Delivered to customer" until the order is fully paid.
+ *  - IRON-CLAD: an order is never fully delivered until it is fully paid. Some items of an order may
+ *    go to "Delivered to customer" with a due, but not the last one.
  *  - An order with any amount due can't be archived, whatever its delivery status.
  *  - Cancelling is the one way to put an order with a due away: status "archived" plus `cancelled`
  *    { reason, by, at }. A reason is required. A cancelled order never counts in revenue or
@@ -37,32 +38,29 @@ function dueAfter(updateData, storedOrder) {
   return amountDue({ value: pick("value"), payments: pick("payments"), advance: pick("advance") });
 }
 
-/** The error for delivering with `due` still to pay. QC and operations never see amounts. */
-const deliveryError = (due, role) => ({
-  status: 409,
-  error: `This can't be marked delivered to the customer: ${SEES_AMOUNTS.includes(role) ? `${inr(due)} is still due` : "the order isn't fully paid"}.`,
-});
+const isDelivered = items => Array.isArray(items) && items.length > 0 && items.every(i => i && Number(i.stageIndex) >= DELIVERED);
 
-/** For one item going from stage `from` to stage `to`: { error, status }, or null if it may. */
-function deliveryBlock(order, from, to, role) {
-  if (!(Number(to) >= DELIVERED && !(Number(from) >= DELIVERED))) return null;
-  const due = amountDue(order);
-  return due > 0 ? deliveryError(due, role) : null;
+/**
+ * { error, status } if going from itemsBefore to itemsAfter completes the delivery of the order while
+ * `due` is still to pay, else {}. Part deliveries are fine: only the last item waits for payment.
+ * QC and operations never see amounts, so their message has none.
+ */
+function deliveryCheck(itemsBefore, itemsAfter, due, role) {
+  if (!(due > 0) || !isDelivered(itemsAfter) || isDelivered(itemsBefore)) return {};
+  const why = SEES_AMOUNTS.includes(role) ? `${inr(due)} is still due` : "the order isn't fully paid";
+  return { status: 409, error: `This would complete the delivery of the order, but ${why}. Log the payment first.` };
 }
 
 /** Save guard for the items in PUT /orders/:id (and in a new order, with storedOrder {}). */
 function guardDelivery(updateData, storedOrder, user) {
   if (!Array.isArray(updateData.items)) return {};
-  const key = v => (v == null ? "" : String(v));
-  const stored = storedOrder.items || [];
-  const delivers = updateData.items.some(it => {
-    if (!it || !(Number(it.stageIndex) >= DELIVERED)) return false;
-    const before = stored.find(s => (it._id && key(s._id) === key(it._id)) || (it.id && s.id === it.id));
-    return !before || !(Number(before.stageIndex) >= DELIVERED);
-  });
-  if (!delivers) return {};
-  const due = dueAfter(updateData, storedOrder);
-  return due > 0 ? deliveryError(due, user.role) : {};
+  return deliveryCheck(storedOrder.items, updateData.items, dueAfter(updateData, storedOrder), user.role);
+}
+
+/** The same check for one item (index `at`) going to stage `to`. */
+function deliveryBlock(order, at, to, role) {
+  const after = order.items.map((i, n) => ({ stageIndex: n === at ? to : i.stageIndex }));
+  return deliveryCheck(order.items, after, amountDue(order), role);
 }
 
 /**
