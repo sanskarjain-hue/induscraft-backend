@@ -81,6 +81,8 @@ const itemSchema = new mongoose.Schema({
   // Calls to the vendor about this item, and what they said: ontrack | newdate | noanswer | ready.
   vendorCalls: [{ _id: false, result: String, note: String, by: String, at: Date }],
   readyAt: Date, // the vendor says it is ready; it becomes Raw ready once we have checked it
+  // The customer was told that their date is at risk; due is the vendor's promised date at that time.
+  customerTold: { type: new mongoose.Schema({ due: String, by: String, at: Date }, { _id: false }) },
   actualDate: String,
   stageIndex: { type: Number, default: 0 },
   stageHistory: [{ stageIndex: Number, enteredAt: { type: Date, default: Date.now } }],
